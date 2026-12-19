@@ -23,7 +23,7 @@ const env = (name: string) => {
 };
 
 const postgres = (...args: string[]) =>
-  execFileSync("docker", ["compose", "exec", "-T", "postgres", ...args, "-U", env("DATABASE_USER")], {
+  execFileSync("docker", ["compose", "-f", "platform/database/compose.yaml", "exec", "-T", "postgres", ...args, "-U", env("DATABASE_USER")], {
     cwd: root,
     stdio: "pipe",
   });

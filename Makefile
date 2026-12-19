@@ -1,6 +1,6 @@
 SERVICE  := apps/service
 E2E      := e2e
-COMPOSE  := docker compose
+COMPOSE  := docker compose -f platform/database/compose.yaml
 DATABASE := $(shell node $(E2E)/support/builder.ts database $(CURDIR))
 
 MIGRATE  := cargo run -q -p database -- migration
