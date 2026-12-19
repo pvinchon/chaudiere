@@ -9,7 +9,9 @@ publish.workspace = true
 anyhow.workspace = true
 codehost = { path = "../../platform/codehost" }
 database = { path = "../../platform/database" }
+jiff.workspace = true
 serde.workspace = true
+toasty.workspace = true
 tokio.workspace = true
 topcoat = { workspace = true, features = ["anyhow", "asset", "discover", "router", "serve", "tailwind", "view"] }
 

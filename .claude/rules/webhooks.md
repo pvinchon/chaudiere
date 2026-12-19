@@ -1,0 +1,20 @@
+---
+paths:
+  - "apps/service/src/webhooks.rs"
+  - "apps/service/src/inbox.rs"
+  - "apps/service/src/threads.rs"
+  - "platform/codehost/src/github_webhook.rs"
+  - "platform/codehost/src/change.rs"
+  - "platform/database/**"
+  - "e2e/live/tunnel.ts"
+---
+
+# Webhooks and GitHub state
+
+- Webhooks arrive on their own listener (`WEBHOOK_PORT`, random when unset), apart from the dashboard. Only that port is ever exposed to the internet, so the dashboard never is.
+- A delivery is accepted only with a valid `X-Hub-Signature-256` for `GITHUB_WEBHOOK_SECRET`; anything else gets 401 and stores nothing.
+- The vendor adapter turns a payload into a vendor-neutral `Change` (a thread, or a comment on a thread). The core stores changes, never payloads.
+- Every delivery id is stored in `events` in the same transaction as its change. A redelivery hits the primary key, is answered `duplicate` and changes nothing.
+- A thread's id is `owner/repo#number`, so issues and pull requests share one numbering, as on GitHub. A comment's id is the vendor's, prefixed (`github:<id>`).
+- Schema changes are Toasty migrations in `platform/database/toasty`, generated with `make database-migration NAME=<what>` and applied by `make database` and by every test service.
+- Live runs point the App's single webhook URL at a cloudflared quick tunnel to their own service. A lock file in the git common dir lets only one live run on the machine hold the URL at a time.

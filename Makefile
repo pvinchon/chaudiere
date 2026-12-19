@@ -3,9 +3,11 @@ E2E      := e2e
 COMPOSE  := docker compose
 DATABASE := $(shell node $(E2E)/support/builder.ts database $(CURDIR))
 
+MIGRATE  := cargo run -q -p database -- migration
+
 export DATABASE_URL := postgresql://$(DATABASE_USER):$(DATABASE_PASSWORD)@localhost:$(DATABASE_PORT)/$(DATABASE)
 
-.PHONY: dev check fmt build e2e e2e-deps live test docker-up docker-down database
+.PHONY: dev check fmt build e2e e2e-deps live test docker-up docker-down database database-migration
 
 dev: docker-up database
 	cd $(SERVICE) && topcoat dev
@@ -20,6 +22,7 @@ fmt:
 
 build:
 	topcoat asset bundle --package service
+	cargo build -p database
 
 e2e-deps:
 	cd $(E2E) && npm ci --no-audit --no-fund && npx playwright install $(if $(CI),--with-deps )chromium
@@ -40,3 +43,7 @@ docker-down:
 
 database: docker-up
 	$(COMPOSE) exec -T postgres sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" -tAc "SELECT 1 FROM pg_database WHERE datname = '\''$(DATABASE)'\''" | grep -q 1 || createdb -U "$$POSTGRES_USER" $(DATABASE)'
+	$(MIGRATE) apply
+
+database-migration:
+	$(MIGRATE) generate $(if $(NAME),--name $(NAME))

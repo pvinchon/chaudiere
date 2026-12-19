@@ -1,3 +1,10 @@
+mod comment;
+mod event;
+mod thread;
+
+pub use comment::Comment;
+pub use event::Event;
+pub use thread::{Thread, ThreadKind};
 pub use toasty::Db;
 
 pub async fn connect(url: &str) -> toasty::Result<Db> {

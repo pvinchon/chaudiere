@@ -47,3 +47,11 @@ export async function listRepos(): Promise<Repo[]> {
     if (batch.length < 100) return repos;
   }
 }
+
+export async function openIssue(repo: string, title: string, body = ""): Promise<{ number: number }> {
+  return (await call("POST", `/repos/${org()}/${repo}/issues`, { title, body })).json();
+}
+
+export async function commentOn(repo: string, number: number, body: string): Promise<{ id: number }> {
+  return (await call("POST", `/repos/${org()}/${repo}/issues/${number}/comments`, { body })).json();
+}

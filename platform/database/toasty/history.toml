@@ -1,0 +1,6 @@
+version = 1
+
+[[migrations]]
+id = 1681094010784303024
+name = "0000_create_events_threads_and_comments.sql"
+snapshot_name = "0000_snapshot.toml"

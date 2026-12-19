@@ -1,0 +1,65 @@
+import { createHmac, randomUUID } from "node:crypto";
+
+const repository = { name: "app", owner: { login: "acme" } };
+
+const issue = (number: number, title: string, extra: object = {}) => ({
+  number,
+  title,
+  state: "open",
+  user: { login: "ann" },
+  html_url: `https://github.com/acme/app/issues/${number}`,
+  ...extra,
+});
+
+export const issueOpened = (number: number, title: string) => ({
+  event: "issues",
+  payload: { action: "opened", issue: issue(number, title), repository },
+});
+
+export const pullRequestOpened = (number: number, title: string) => ({
+  event: "pull_request",
+  payload: { action: "opened", pull_request: issue(number, title), repository },
+});
+
+export const issueComment = (number: number, title: string, id: number, body: string, onPullRequest = false) => ({
+  event: "issue_comment",
+  payload: {
+    action: "created",
+    issue: issue(number, title, onPullRequest ? { pull_request: {} } : {}),
+    comment: { id, user: { login: "bob" }, body, html_url: `https://github.com/acme/app/issues/${number}#c${id}` },
+    repository,
+  },
+});
+
+export const reviewComment = (number: number, title: string, id: number, body: string) => ({
+  event: "pull_request_review_comment",
+  payload: {
+    action: "created",
+    pull_request: issue(number, title),
+    comment: { id, user: { login: "bob" }, body, html_url: `https://github.com/acme/app/pull/${number}#r${id}` },
+    repository,
+  },
+});
+
+export const sign = (secret: string, body: string) =>
+  `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
+
+export async function deliver(
+  url: string,
+  secret: string,
+  { event, payload }: { event: string; payload: object },
+  delivery = randomUUID(),
+) {
+  const body = JSON.stringify(payload);
+  const response = await fetch(url, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-github-event": event,
+      "x-github-delivery": delivery,
+      "x-hub-signature-256": sign(secret, body),
+    },
+    body,
+  });
+  return { status: response.status, text: await response.text(), delivery };
+}

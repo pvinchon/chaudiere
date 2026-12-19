@@ -1,0 +1,44 @@
+use codehost::github_webhook;
+use topcoat::{
+    Result,
+    context::{Cx, context},
+    router::{
+        Router,
+        error::{bad_request, unauthorized},
+        request::{Bytes, headers},
+        route,
+    },
+};
+
+use crate::inbox::{self, Receipt};
+
+pub struct WebhookSecret(pub String);
+
+pub fn router(db: database::Db, secret: WebhookSecret) -> Router {
+    Router::builder()
+        .route(github)
+        .with(db)
+        .with(secret)
+        .build()
+}
+
+fn header<'a>(cx: &'a Cx, name: &str) -> Option<&'a str> {
+    headers(cx).get(name).and_then(|value| value.to_str().ok())
+}
+
+#[route(POST "/webhooks/github")]
+async fn github(cx: &Cx, body: Bytes) -> Result<&'static str> {
+    let secret = &context::<WebhookSecret>(cx).0;
+    let signature = header(cx, "x-hub-signature-256").unwrap_or_default();
+    if !github_webhook::signature_is_valid(secret, &body, signature) {
+        return Err(unauthorized().into());
+    }
+    let delivery = header(cx, "x-github-delivery").ok_or_else(|| bad_request("no delivery id"))?;
+    let event = header(cx, "x-github-event").ok_or_else(|| bad_request("no event name"))?;
+    let change =
+        github_webhook::parse(event, &body).map_err(|error| bad_request(error.to_string()))?;
+    match inbox::receive(&crate::db(cx), delivery, event, change).await? {
+        Receipt::Stored => Ok("stored"),
+        Receipt::Duplicate => Ok("duplicate"),
+    }
+}

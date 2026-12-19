@@ -6,7 +6,7 @@ const env = (name: string) => {
   return value;
 };
 
-function appJwt() {
+export function appJwt() {
   const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
   const now = Math.floor(Date.now() / 1000);
   const body = `${encode({ alg: "RS256", typ: "JWT" })}.${encode({ iat: now - 60, exp: now + 540, iss: env("GITHUB_APP_ID") })}`;
@@ -38,4 +38,11 @@ export async function putFiles(repo: string, files: Record<string, string>) {
       body: JSON.stringify({ message: `Add ${path}`, content: Buffer.from(content).toString("base64") }),
     });
   }
+}
+
+export async function pointWebhookAt(url: string) {
+  await call("/app/hook/config", appJwt(), {
+    method: "PATCH",
+    body: JSON.stringify({ url, content_type: "json", secret: env("GITHUB_WEBHOOK_SECRET"), insecure_ssl: "0" }),
+  });
 }

@@ -1,6 +1,9 @@
 mod dashboard;
 mod fake;
+mod inbox;
 mod repos;
+mod threads;
+mod webhooks;
 
 use codehost::{CodeHost, Fake, GitHub};
 use database::Db;
@@ -11,6 +14,22 @@ async fn main() {
     let db = database::connect(&required("DATABASE_URL"))
         .await
         .expect("cannot connect to DATABASE_URL");
+    let webhook_port: u16 = std::env::var("WEBHOOK_PORT")
+        .unwrap_or_else(|_| "0".to_owned())
+        .parse()
+        .expect("WEBHOOK_PORT is a port number");
+    let webhook_listener = tokio::net::TcpListener::bind(("127.0.0.1", webhook_port))
+        .await
+        .expect("cannot bind the webhook port");
+    println!(
+        "webhooks on http://{}",
+        webhook_listener.local_addr().unwrap()
+    );
+    let secret = webhooks::WebhookSecret(required("GITHUB_WEBHOOK_SECRET"));
+    tokio::spawn(topcoat::serve(
+        webhook_listener,
+        webhooks::router(db.clone(), secret),
+    ));
     let router = dashboard::router().with(db);
     let router = match required("CODE_HOST").as_str() {
         "github" => router.with(CodeHost::GitHub(github())),

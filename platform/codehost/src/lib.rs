@@ -1,7 +1,10 @@
+mod change;
 mod fake;
 mod github;
+pub mod github_webhook;
 mod health;
 
+pub use change::{Change, CommentSnapshot, ThreadKind, ThreadSnapshot};
 pub use fake::Fake;
 pub use github::GitHub;
 pub use health::{Check, checks};
