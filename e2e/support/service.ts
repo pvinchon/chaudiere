@@ -95,6 +95,7 @@ export async function startService({
       AGENT_COMMAND: resolve(root, "e2e/support/fake-agent.mjs"),
       ANTHROPIC_UPSTREAM: anthropic.url,
       ANTHROPIC_API_KEY: ANTHROPIC_KEY,
+      CLAUDE_CODE_OAUTH_TOKEN: "",
       DATA_DIR: data,
       DATABASE_URL: databaseUrl,
       RUST_LOG: "warn",

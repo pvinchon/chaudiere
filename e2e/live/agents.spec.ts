@@ -3,7 +3,7 @@ import { comments, createRepo, deleteRepo, openIssue } from "./github.ts";
 import { repoName } from "./run.ts";
 import { liveService } from "./tunnel.ts";
 
-test("mentioning the bot on GitHub gets a reply from Claude through the proxy", async ({ page }) => {
+test("mentioning the bot on GitHub gets a reply from Claude through the proxy, on the subscription", async ({ page }) => {
   test.setTimeout(8 * 60_000);
   const org = process.env.TEST_ORG;
   const bot = process.env.GITHUB_APP_SLUG;
@@ -13,6 +13,7 @@ test("mentioning the bot on GitHub gets a reply from Claude through the proxy", 
     AGENT_COMMAND: "claude",
     ANTHROPIC_UPSTREAM: "https://api.anthropic.com",
     ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY ?? "",
+    CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN ?? "",
   });
   try {
     const issue = await openIssue(repo, "Add a greeting page", `@${bot} we need a page that says hello. Thoughts?`);

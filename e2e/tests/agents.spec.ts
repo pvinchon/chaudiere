@@ -1,6 +1,6 @@
 import { expect, test } from "../support/fixtures.ts";
 import { bot, deliver, issueComment, issueOpened, stranger } from "../support/github-payloads.ts";
-import { ANTHROPIC_KEY, type Service, WEBHOOK_SECRET } from "../support/service.ts";
+import { ANTHROPIC_KEY, type Service, startService, WEBHOOK_SECRET } from "../support/service.ts";
 import type { Page } from "@playwright/test";
 
 const send = (service: Service, event: { event: string; payload: object }) =>
@@ -85,4 +85,18 @@ test("a second mention resumes the agent's session", async ({ page, service }) =
   await send(service, issueComment(7, "Follow-up", 70, "@chaudiere-bot second"));
   await waitForTask(page, service, 7, 2);
   await expect(thread(page, 7)).toContainText("turn 2 of this session");
+});
+
+test("with a subscription token the proxy signs requests with it instead of the API key", async ({ page }) => {
+  const service = await startService({ env: { CLAUDE_CODE_OAUTH_TOKEN: "e2e-subscription-token" } });
+  try {
+    await send(service, issueOpened(8, "Subscription", "@chaudiere-bot hi"));
+    await waitForTask(page, service, 8);
+    const [request] = service.upstream;
+    expect(request.authorization).toBe("Bearer e2e-subscription-token");
+    expect(request["x-api-key"]).toBeUndefined();
+    expect(request["anthropic-beta"]).toContain("oauth-2025-04-20");
+  } finally {
+    await service.stop();
+  }
 });

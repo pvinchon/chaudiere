@@ -62,7 +62,7 @@ async fn main() {
     let upstream = proxy::Upstream {
         url: std::env::var("ANTHROPIC_UPSTREAM")
             .unwrap_or_else(|_| "https://api.anthropic.com".to_owned()),
-        key: std::env::var("ANTHROPIC_API_KEY").ok(),
+        credential: proxy::Credential::from_env(),
         client: reqwest::Client::new(),
     };
     let router = dashboard::router().with(db).with(code_host).with(upstream);

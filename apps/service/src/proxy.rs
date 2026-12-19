@@ -11,20 +11,38 @@ use topcoat::{
     },
 };
 
+pub enum Credential {
+    ApiKey(String),
+    Subscription(String),
+    Missing,
+}
+
+impl Credential {
+    pub fn from_env() -> Self {
+        let set = |name| {
+            std::env::var(name)
+                .ok()
+                .filter(|value: &String| !value.is_empty())
+        };
+        match (set("CLAUDE_CODE_OAUTH_TOKEN"), set("ANTHROPIC_API_KEY")) {
+            (Some(token), _) => Credential::Subscription(token),
+            (None, Some(key)) => Credential::ApiKey(key),
+            (None, None) => Credential::Missing,
+        }
+    }
+}
+
 pub struct Upstream {
     pub url: String,
-    pub key: Option<String>,
+    pub credential: Credential,
     pub client: reqwest::Client,
 }
 
+const SUBSCRIPTION_BETA: &str = "oauth-2025-04-20";
+
 pub const PREFIX: &str = "/proxy/anthropic";
 
-const FORWARDED: [&str; 4] = [
-    "content-type",
-    "anthropic-version",
-    "anthropic-beta",
-    "x-fake-agent-token",
-];
+const FORWARDED: [&str; 3] = ["content-type", "anthropic-version", "x-fake-agent-token"];
 
 #[route(POST "/proxy/anthropic/{*rest}")]
 async fn forward(cx: &Cx, body: Bytes) -> Result<Response> {
@@ -43,11 +61,6 @@ async fn forward(cx: &Cx, body: Bytes) -> Result<Response> {
         return Err(unauthorized().into());
     }
     let upstream = context::<Upstream>(cx);
-    let Some(key) = &upstream.key else {
-        return Err(
-            internal_server_error(std::io::Error::other("ANTHROPIC_API_KEY is not set")).into(),
-        );
-    };
     let path = uri(cx)
         .path_and_query()
         .map(|path| path.as_str())
@@ -56,8 +69,31 @@ async fn forward(cx: &Cx, body: Bytes) -> Result<Response> {
     let mut request = upstream
         .client
         .request(method(cx).clone(), format!("{}{path}", upstream.url))
-        .header("x-api-key", key)
         .body(body);
+    let beta = headers(cx)
+        .get("anthropic-beta")
+        .and_then(|value| value.to_str().ok());
+    request = match &upstream.credential {
+        Credential::ApiKey(key) => {
+            if let Some(beta) = beta {
+                request = request.header("anthropic-beta", beta);
+            }
+            request.header("x-api-key", key)
+        }
+        Credential::Subscription(token) => {
+            let beta = match beta {
+                Some(beta) => format!("{beta},{SUBSCRIPTION_BETA}"),
+                None => SUBSCRIPTION_BETA.to_owned(),
+            };
+            request.bearer_auth(token).header("anthropic-beta", beta)
+        }
+        Credential::Missing => {
+            return Err(internal_server_error(std::io::Error::other(
+                "neither CLAUDE_CODE_OAUTH_TOKEN nor ANTHROPIC_API_KEY is set",
+            ))
+            .into());
+        }
+    };
     for name in FORWARDED {
         if let Some(value) = headers(cx).get(name) {
             request = request.header(name, value);

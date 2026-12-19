@@ -151,7 +151,7 @@ async fn attempt(agents: &Agents, task_id: i64) -> anyhow::Result<()> {
         .args(["-p", &conversation(&thread, &comments)])
         .args(["--output-format", "json"])
         .args(["--model", &prompt.model])
-        .args(["--system-prompt", &prompt.body]);
+        .args(["--append-system-prompt", &prompt.body]);
     if let Some(session) = &previous {
         command.args(["--resume", &session.session_id]);
     }
