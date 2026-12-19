@@ -1,0 +1,16 @@
+[tools]
+rust = { version = "1.100.0", components = "rustfmt,clippy" }
+"cargo:topcoat-cli" = "0.12.1"
+node = "26.13.0"
+cloudflared = "2026.12.2"
+
+[env]
+ENVIRONMENT = "development"
+RUST_BACKTRACE = "1"
+DATABASE_USER = "chaudiere"
+DATABASE_PASSWORD = "chaudiere"
+DATABASE_NAME = "chaudiere"
+DATABASE_PORT = "5432"
+TEST_ORG = "chaudiere-test"
+RETRY_CAP = "3"
+WORKERS = "2"
