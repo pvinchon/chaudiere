@@ -49,6 +49,13 @@ impl CodeHost {
         }
     }
 
+    pub async fn can_write(&self, repo: &Repo, login: &str) -> anyhow::Result<bool> {
+        match self {
+            CodeHost::GitHub(github) => github.can_write(repo, login).await,
+            CodeHost::Fake(_) => Ok(false),
+        }
+    }
+
     pub async fn repo_token(&self, repo: &Repo) -> anyhow::Result<String> {
         match self {
             CodeHost::GitHub(github) => github.repo_token(repo).await,

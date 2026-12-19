@@ -46,6 +46,11 @@ struct Created {
 }
 
 #[derive(Deserialize)]
+struct Permission {
+    permission: String,
+}
+
+#[derive(Deserialize)]
 struct AccessToken {
     token: String,
 }
@@ -90,6 +95,25 @@ impl GitHub {
             id: format!("github:{}", created.id),
             url: created.html_url,
         })
+    }
+
+    pub async fn can_write(&self, repo: &Repo, login: &str) -> anyhow::Result<bool> {
+        let client = self.installation_for(repo).await?;
+        let route = format!(
+            "/repos/{}/{}/collaborators/{login}/permission",
+            repo.owner, repo.name
+        );
+        let found: Result<Permission, _> = client.get(route, None::<&()>).await;
+        match found {
+            Ok(found) => Ok(matches!(
+                found.permission.as_str(),
+                "admin" | "maintain" | "write"
+            )),
+            Err(octocrab::Error::GitHub { source, .. }) if source.status_code.as_u16() == 404 => {
+                Ok(false)
+            }
+            Err(error) => Err(error.into()),
+        }
     }
 
     pub async fn repo_token(&self, repo: &Repo) -> anyhow::Result<String> {

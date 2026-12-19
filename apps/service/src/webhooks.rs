@@ -41,7 +41,10 @@ async fn github(cx: &Cx, body: Bytes) -> Result<&'static str> {
     let change =
         github_webhook::parse(event, &body).map_err(|error| bad_request(error.to_string()))?;
     let agents = context::<Agents>(cx);
-    match inbox::receive(&agents.db, &agents.bot, delivery, event, change).await? {
+    let wants_work = inbox::wants_work(agents, change.as_ref())
+        .await
+        .map_err(topcoat::Error::from_anyhow)?;
+    match inbox::receive(&agents.db, wants_work, delivery, event, change).await? {
         Receipt::Stored { task } => {
             if let Some(task) = task {
                 tokio::spawn(agents::run(agents.clone(), task));

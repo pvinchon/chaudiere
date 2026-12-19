@@ -18,22 +18,26 @@ test("mentioning the bot on GitHub gets a reply from Claude through the proxy, o
   try {
     const issue = await openIssue(repo, "Add a greeting page", `@${bot} we need a page that says hello. Thoughts?`);
 
-    let reply = "";
+    const task = page
+      .locator(`[data-thread="${org}/${repo}#${issue.number}"]`)
+      .locator('[data-state="done"], [data-state="crashed"]');
     await expect(async () => {
-      const replies = (await comments(repo, issue.number)).filter((c) => c.user.login === `${bot}[bot]`);
-      expect(replies).toHaveLength(1);
-      reply = replies[0].body;
+      await page.goto(`${service.url}/threads`);
+      await expect(task).toHaveCount(1, { timeout: 1_000 });
     }).toPass({ timeout: 5 * 60_000, intervals: [5_000] });
-    expect(reply.length).toBeGreaterThan(20);
+    const error = await task.getAttribute("title");
+    expect(await task.getAttribute("data-state"), `the task crashed: ${error}`).toBe("done");
+    await expect(task).toContainText("interviewer done");
 
+    const replies = await comments(repo, issue.number);
+    const reply = replies.filter((c) => c.user.login === `${bot}[bot]`);
+    expect(reply).toHaveLength(1);
+    expect(reply[0].body.length).toBeGreaterThan(20);
     await page.goto(`https://github.com/${org}/${repo}/issues/${issue.number}`);
-    await page.goto(`${service.url}/threads`);
-    const thread = page.locator(`[data-thread="${org}/${repo}#${issue.number}"]`);
-    await expect(thread.locator("[data-task]")).toContainText("interviewer done");
 
     await page.waitForTimeout(15_000);
-    const replies = (await comments(repo, issue.number)).filter((c) => c.user.login === `${bot}[bot]`);
-    expect(replies).toHaveLength(1);
+    const later = (await comments(repo, issue.number)).filter((c) => c.user.login === `${bot}[bot]`);
+    expect(later).toHaveLength(1);
   } finally {
     await stop();
     await deleteRepo(repo);

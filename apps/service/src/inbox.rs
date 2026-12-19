@@ -1,7 +1,7 @@
 use codehost::{Change, CommentSnapshot, ThreadSnapshot, mentions};
 use database::{Comment, Db, Event, Task, TaskState, Thread, ThreadKind};
 
-use crate::agents;
+use crate::agents::{self, Agents};
 use jiff::Timestamp;
 use toasty::Executor;
 
@@ -49,15 +49,28 @@ async fn store_comment(
     Ok(())
 }
 
-fn wants_work(change: &Change, bot: &str) -> bool {
-    change.new_post().is_some_and(|post| {
-        post.can_write && post.author != format!("{bot}[bot]") && mentions(&post.body, bot)
-    })
+pub async fn wants_work(agents: &Agents, change: Option<&Change>) -> anyhow::Result<bool> {
+    let Some(change) = change else {
+        return Ok(false);
+    };
+    let Some(post) = change.new_post() else {
+        return Ok(false);
+    };
+    if post.author == agents.bot_login() || !mentions(&post.body, &agents.bot) {
+        return Ok(false);
+    }
+    if post.can_write {
+        return Ok(true);
+    }
+    agents
+        .code_host
+        .can_write(&change.thread().repo, &post.author)
+        .await
 }
 
 pub async fn receive(
     db: &Db,
-    bot: &str,
+    wants_work: bool,
     delivery_id: &str,
     event: &str,
     change: Option<Change>,
@@ -86,7 +99,7 @@ pub async fn receive(
         store_comment(&mut tx, thread, comment).await?;
     }
     let mut task = None;
-    if wants_work(&change, bot) {
+    if wants_work {
         let created = Task::create()
             .thread_id(change.thread().id())
             .agent(agents::RESPONDER)
