@@ -2,18 +2,26 @@ import { createHmac, randomUUID } from "node:crypto";
 
 const repository = { name: "app", owner: { login: "acme" } };
 
-const issue = (number: number, title: string, extra: object = {}) => ({
+export type Author = { login: string; association: string };
+
+export const owner: Author = { login: "ann", association: "OWNER" };
+export const stranger: Author = { login: "eve", association: "NONE" };
+export const bot: Author = { login: "chaudiere-bot[bot]", association: "NONE" };
+
+const issue = (number: number, title: string, extra: object = {}, author: Author = owner, body = "") => ({
   number,
   title,
+  body,
   state: "open",
-  user: { login: "ann" },
+  user: { login: author.login },
+  author_association: author.association,
   html_url: `https://github.com/acme/app/issues/${number}`,
   ...extra,
 });
 
-export const issueOpened = (number: number, title: string) => ({
+export const issueOpened = (number: number, title: string, body = "", author: Author = owner) => ({
   event: "issues",
-  payload: { action: "opened", issue: issue(number, title), repository },
+  payload: { action: "opened", issue: issue(number, title, {}, author, body), repository },
 });
 
 export const pullRequestOpened = (number: number, title: string) => ({
@@ -21,12 +29,24 @@ export const pullRequestOpened = (number: number, title: string) => ({
   payload: { action: "opened", pull_request: issue(number, title), repository },
 });
 
-export const issueComment = (number: number, title: string, id: number, body: string, onPullRequest = false) => ({
+export const issueComment = (
+  number: number,
+  title: string,
+  id: number,
+  body: string,
+  { onPullRequest = false, author = { login: "bob", association: "MEMBER" } }: { onPullRequest?: boolean; author?: Author } = {},
+) => ({
   event: "issue_comment",
   payload: {
     action: "created",
     issue: issue(number, title, onPullRequest ? { pull_request: {} } : {}),
-    comment: { id, user: { login: "bob" }, body, html_url: `https://github.com/acme/app/issues/${number}#c${id}` },
+    comment: {
+      id,
+      user: { login: author.login },
+      author_association: author.association,
+      body,
+      html_url: `https://github.com/acme/app/issues/${number}#c${id}`,
+    },
     repository,
   },
 });

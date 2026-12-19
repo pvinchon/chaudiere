@@ -9,7 +9,10 @@ publish.workspace = true
 anyhow.workspace = true
 codehost = { path = "../../platform/codehost" }
 database = { path = "../../platform/database" }
+getrandom = "0.3"
 jiff.workspace = true
+reqwest = { version = "0.13", features = ["stream"] }
+serde_json = "1"
 serde.workspace = true
 toasty.workspace = true
 tokio.workspace = true

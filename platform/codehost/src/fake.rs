@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use crate::Repo;
+use crate::{Posted, Repo};
 
 struct SeededRepo {
     repo: Repo,
@@ -10,6 +10,7 @@ struct SeededRepo {
 #[derive(Clone, Default)]
 pub struct Fake {
     repos: Arc<Mutex<Vec<SeededRepo>>>,
+    comments: Arc<Mutex<Vec<String>>>,
 }
 
 impl Fake {
@@ -29,5 +30,18 @@ impl Fake {
             .find(|seeded| &seeded.repo == repo)
             .map(|seeded| seeded.paths.clone())
             .unwrap_or_default()
+    }
+
+    pub fn comment(&self, repo: &Repo, number: u64, body: &str) -> Posted {
+        let mut comments = self.comments.lock().unwrap();
+        comments.push(body.to_owned());
+        let id = comments.len();
+        Posted {
+            id: format!("fake:{id}"),
+            url: format!(
+                "https://fake.invalid/{}/issues/{number}#{id}",
+                repo.full_name()
+            ),
+        }
     }
 }

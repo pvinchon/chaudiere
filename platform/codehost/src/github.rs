@@ -4,7 +4,7 @@ use jsonwebtoken::EncodingKey;
 use octocrab::{Octocrab, models::AppId};
 use serde::Deserialize;
 
-use crate::Repo;
+use crate::{Posted, Repo};
 
 #[derive(Clone)]
 pub struct GitHub {
@@ -39,6 +39,17 @@ struct Tree {
     tree: Vec<TreeEntry>,
 }
 
+#[derive(Deserialize)]
+struct Created {
+    id: u64,
+    html_url: String,
+}
+
+#[derive(Deserialize)]
+struct AccessToken {
+    token: String,
+}
+
 const PAGE_SIZE: usize = 100;
 const EMPTY_REPOSITORY: u16 = 409;
 
@@ -64,6 +75,38 @@ impl GitHub {
             .get_repository_installation(&repo.owner, &repo.name)
             .await?;
         Ok(self.app.installation(installation.id)?)
+    }
+
+    pub async fn comment(&self, repo: &Repo, number: u64, body: &str) -> anyhow::Result<Posted> {
+        let client = self.installation_for(repo).await?;
+        let route = format!(
+            "/repos/{}/{}/issues/{number}/comments",
+            repo.owner, repo.name
+        );
+        let created: Created = client
+            .post(route, Some(&serde_json::json!({ "body": body })))
+            .await?;
+        Ok(Posted {
+            id: format!("github:{}", created.id),
+            url: created.html_url,
+        })
+    }
+
+    pub async fn repo_token(&self, repo: &Repo) -> anyhow::Result<String> {
+        let installation = self
+            .app
+            .apps()
+            .get_repository_installation(&repo.owner, &repo.name)
+            .await?;
+        let route = format!("/app/installations/{}/access_tokens", installation.id);
+        let token: AccessToken = self
+            .app
+            .post(
+                route,
+                Some(&serde_json::json!({ "repositories": [repo.name] })),
+            )
+            .await?;
+        Ok(token.token)
     }
 
     pub async fn repos(&self) -> anyhow::Result<Vec<Repo>> {

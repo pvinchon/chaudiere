@@ -1,10 +1,19 @@
-use database::{Comment, Event, Thread, ThreadKind};
+use database::{Comment, Event, Task, TaskState, Thread, ThreadKind};
 use topcoat::{
     Result,
     context::Cx,
     router::page,
     view::{View, view},
 };
+
+fn state(state: TaskState) -> &'static str {
+    match state {
+        TaskState::Queued => "queued",
+        TaskState::Running => "running",
+        TaskState::Done => "done",
+        TaskState::Crashed => "crashed",
+    }
+}
 
 fn label(kind: ThreadKind) -> &'static str {
     match kind {
@@ -20,6 +29,8 @@ async fn threads(cx: &Cx) -> Result<impl View> {
     threads.sort_by_key(|thread| std::cmp::Reverse(thread.updated_at));
     let mut comments = Comment::all().exec(&mut db).await?;
     comments.sort_by_key(|comment| comment.created_at);
+    let mut tasks = Task::all().exec(&mut db).await?;
+    tasks.sort_by_key(|task| task.created_at);
     Ok(view! {
         <main class="mx-auto max-w-4xl px-6 py-10">
             <h1 class="text-2xl font-semibold">"Threads"</h1>
@@ -43,6 +54,22 @@ async fn threads(cx: &Cx) -> Result<impl View> {
                                 <span class="text-sm text-stone-500">"Closed"</span>
                             }
                         </div>
+                        <ul class="mt-2 flex gap-2 text-xs">
+                            for task in tasks
+                                .iter()
+                                .filter(|task| task.thread_id == thread.id) {
+                                <li
+                                    class="rounded bg-stone-100 px-2 py-0.5"
+                                    data-task=(task.id)
+                                    data-state=(state(task.state))
+                                    title=(task.error.as_deref().unwrap_or_default())
+                                >
+                                    (&task.agent)
+                                    " "
+                                    (state(task.state))
+                                </li>
+                            }
+                        </ul>
                         <ul
                             class="mt-2 space-y-1 border-l border-stone-200 pl-4 text-sm"
                         >

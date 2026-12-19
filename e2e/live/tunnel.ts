@@ -1,7 +1,8 @@
 import { execFileSync, spawn } from "node:child_process";
 import { closeSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { root } from "../support/service.ts";
+import { root, startService } from "../support/service.ts";
+import { pointWebhookAt } from "./app.ts";
 
 const lockPath = () =>
   resolve(
@@ -61,6 +62,28 @@ export async function openTunnel(port: number) {
     url,
     close: () => {
       child.kill("SIGTERM");
+    },
+  };
+}
+
+export async function liveService(env: Record<string, string> = {}) {
+  const release = await takeLiveLock();
+  const service = await startService({
+    env: {
+      CODE_HOST: "github",
+      GITHUB_WEBHOOK_SECRET: process.env.GITHUB_WEBHOOK_SECRET ?? "",
+      GITHUB_APP_SLUG: process.env.GITHUB_APP_SLUG ?? "",
+      ...env,
+    },
+  });
+  const tunnel = await openTunnel(Number(new URL(service.webhookUrl).port));
+  await pointWebhookAt(`${tunnel.url}/webhooks/github`);
+  return {
+    service,
+    stop: async () => {
+      tunnel.close();
+      await service.stop();
+      release();
     },
   };
 }

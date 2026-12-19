@@ -4,3 +4,8 @@ version = 1
 id = 1681094010784303024
 name = "0000_create_events_threads_and_comments.sql"
 snapshot_name = "0000_snapshot.toml"
+
+[[migrations]]
+id = 585511050862318507
+name = "0001_create_tasks_and_sessions.sql"
+snapshot_name = "0001_snapshot.toml"

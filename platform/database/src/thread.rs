@@ -13,6 +13,8 @@ pub struct Thread {
 
     pub title: String,
 
+    pub body: String,
+
     pub open: bool,
 
     pub author: String,

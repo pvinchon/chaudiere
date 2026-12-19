@@ -10,14 +10,17 @@ use topcoat::{
     },
 };
 
-use crate::inbox::{self, Receipt};
+use crate::{
+    agents::{self, Agents},
+    inbox::{self, Receipt},
+};
 
 pub struct WebhookSecret(pub String);
 
-pub fn router(db: database::Db, secret: WebhookSecret) -> Router {
+pub fn router(agents: Agents, secret: WebhookSecret) -> Router {
     Router::builder()
         .route(github)
-        .with(db)
+        .with(agents)
         .with(secret)
         .build()
 }
@@ -37,8 +40,14 @@ async fn github(cx: &Cx, body: Bytes) -> Result<&'static str> {
     let event = header(cx, "x-github-event").ok_or_else(|| bad_request("no event name"))?;
     let change =
         github_webhook::parse(event, &body).map_err(|error| bad_request(error.to_string()))?;
-    match inbox::receive(&crate::db(cx), delivery, event, change).await? {
-        Receipt::Stored => Ok("stored"),
+    let agents = context::<Agents>(cx);
+    match inbox::receive(&agents.db, &agents.bot, delivery, event, change).await? {
+        Receipt::Stored { task } => {
+            if let Some(task) = task {
+                tokio::spawn(agents::run(agents.clone(), task));
+            }
+            Ok("stored")
+        }
         Receipt::Duplicate => Ok("duplicate"),
     }
 }

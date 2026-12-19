@@ -1,22 +1,15 @@
 import { expect, test } from "@playwright/test";
-import { startService } from "../support/service.ts";
-import { pointWebhookAt } from "./app.ts";
 import { commentOn, createRepo, deleteRepo, openIssue } from "./github.ts";
 import { repoName } from "./run.ts";
-import { openTunnel, takeLiveLock } from "./tunnel.ts";
+import { liveService } from "./tunnel.ts";
 
 test("an issue and its comment opened on GitHub appear on the dashboard", async ({ page }) => {
   test.setTimeout(5 * 60_000);
   const org = process.env.TEST_ORG;
   const repo = repoName("state");
-  const release = await takeLiveLock();
   await createRepo(repo);
-  const service = await startService({
-    env: { CODE_HOST: "github", GITHUB_WEBHOOK_SECRET: process.env.GITHUB_WEBHOOK_SECRET ?? "" },
-  });
-  const tunnel = await openTunnel(Number(new URL(service.webhookUrl).port));
+  const { service, stop } = await liveService();
   try {
-    await pointWebhookAt(`${tunnel.url}/webhooks/github`);
     const issue = await openIssue(repo, "Webhooks reach the dashboard");
     const comment = await commentOn(repo, issue.number, "And so do comments");
 
@@ -31,9 +24,7 @@ test("an issue and its comment opened on GitHub appear on the dashboard", async 
       });
     }).toPass({ timeout: 120_000 });
   } finally {
-    tunnel.close();
-    await service.stop();
+    await stop();
     await deleteRepo(repo);
-    release();
   }
 });

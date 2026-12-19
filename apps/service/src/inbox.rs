@@ -1,10 +1,12 @@
-use codehost::{Change, CommentSnapshot, ThreadSnapshot};
-use database::{Comment, Db, Event, Thread, ThreadKind};
+use codehost::{Change, CommentSnapshot, ThreadSnapshot, mentions};
+use database::{Comment, Db, Event, Task, TaskState, Thread, ThreadKind};
+
+use crate::agents;
 use jiff::Timestamp;
 use toasty::Executor;
 
 pub enum Receipt {
-    Stored,
+    Stored { task: Option<i64> },
     Duplicate,
 }
 
@@ -21,6 +23,7 @@ async fn store_thread(db: &mut impl Executor, thread: &ThreadSnapshot) -> toasty
         .number(thread.number as i64)
         .kind(kind(thread.kind))
         .title(thread.title.clone())
+        .body(thread.body.clone())
         .open(thread.open)
         .author(thread.author.clone())
         .url(thread.url.clone())
@@ -46,8 +49,15 @@ async fn store_comment(
     Ok(())
 }
 
+fn wants_work(change: &Change, bot: &str) -> bool {
+    change.new_post().is_some_and(|post| {
+        post.can_write && post.author != format!("{bot}[bot]") && mentions(&post.body, bot)
+    })
+}
+
 pub async fn receive(
     db: &Db,
+    bot: &str,
     delivery_id: &str,
     event: &str,
     change: Option<Change>,
@@ -64,14 +74,29 @@ pub async fn receive(
         tx.rollback().await?;
         return Ok(Receipt::Duplicate);
     }
-    match &change {
-        Some(Change::Thread(thread)) => store_thread(&mut tx, thread).await?,
-        Some(Change::Comment { thread, comment }) => {
-            store_thread(&mut tx, thread).await?;
-            store_comment(&mut tx, thread, comment).await?;
-        }
-        None => {}
+    let Some(change) = change else {
+        tx.commit().await?;
+        return Ok(Receipt::Stored { task: None });
+    };
+    store_thread(&mut tx, change.thread()).await?;
+    if let Change::Comment {
+        thread, comment, ..
+    } = &change
+    {
+        store_comment(&mut tx, thread, comment).await?;
+    }
+    let mut task = None;
+    if wants_work(&change, bot) {
+        let created = Task::create()
+            .thread_id(change.thread().id())
+            .agent(agents::RESPONDER)
+            .state(TaskState::Queued)
+            .token(agents::token())
+            .created_at(Timestamp::now())
+            .exec(&mut tx)
+            .await?;
+        task = Some(created.id);
     }
     tx.commit().await?;
-    Ok(Receipt::Stored)
+    Ok(Receipt::Stored { task })
 }

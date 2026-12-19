@@ -1,10 +1,15 @@
+mod agents;
 mod dashboard;
 mod fake;
 mod inbox;
+mod proxy;
 mod repos;
 mod threads;
 mod webhooks;
 
+use std::path::PathBuf;
+
+use agents::Agents;
 use codehost::{CodeHost, Fake, GitHub};
 use database::Db;
 use topcoat::context::{Cx, context};
@@ -25,19 +30,45 @@ async fn main() {
         "webhooks on http://{}",
         webhook_listener.local_addr().unwrap()
     );
+    let (code_host, fake) = match required("CODE_HOST").as_str() {
+        "github" => (CodeHost::GitHub(github()), None),
+        "fake" => {
+            let fake = Fake::default();
+            (CodeHost::Fake(fake.clone()), Some(fake))
+        }
+        other => panic!("CODE_HOST must be github or fake, not {other}"),
+    };
+    let port = std::env::var("PORT").unwrap_or_else(|_| "3000".to_owned());
+    let agents = Agents {
+        db: db.clone(),
+        code_host: code_host.clone(),
+        bot: required("GITHUB_APP_SLUG"),
+        command: std::env::var("AGENT_COMMAND").unwrap_or_else(|_| "claude".to_owned()),
+        proxy_url: format!("http://127.0.0.1:{port}{}", proxy::PREFIX),
+        prompts: std::env::var("PROMPTS_DIR").map_or_else(
+            |_| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../prompts")),
+            PathBuf::from,
+        ),
+        data: std::env::var("DATA_DIR").map_or_else(
+            |_| std::env::temp_dir().join(format!("chaudiere-{}", std::process::id())),
+            PathBuf::from,
+        ),
+    };
     let secret = webhooks::WebhookSecret(required("GITHUB_WEBHOOK_SECRET"));
     tokio::spawn(topcoat::serve(
         webhook_listener,
-        webhooks::router(db.clone(), secret),
+        webhooks::router(agents, secret),
     ));
-    let router = dashboard::router().with(db);
-    let router = match required("CODE_HOST").as_str() {
-        "github" => router.with(CodeHost::GitHub(github())),
-        "fake" => {
-            let fake = Fake::default();
-            router.with(CodeHost::Fake(fake.clone())).with(fake)
-        }
-        other => panic!("CODE_HOST must be github or fake, not {other}"),
+    let upstream = proxy::Upstream {
+        url: std::env::var("ANTHROPIC_UPSTREAM")
+            .unwrap_or_else(|_| "https://api.anthropic.com".to_owned()),
+        key: std::env::var("ANTHROPIC_API_KEY").ok(),
+        client: reqwest::Client::new(),
+    };
+    let router = dashboard::router().with(db).with(code_host).with(upstream);
+    let router = match fake {
+        Some(fake) => router.with(fake),
+        None => router,
     };
     topcoat::start(router.build()).await.unwrap();
 }

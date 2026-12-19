@@ -14,7 +14,7 @@ test("issues, pull requests and comments appear on the dashboard", async ({ page
   expect((await send(issueOpened(1, "Login is broken"))).status).toBe(200);
   expect((await send(issueComment(1, "Login is broken", 11, "Happens on Safari too"))).status).toBe(200);
   expect((await send(pullRequestOpened(2, "Fix the login form"))).status).toBe(200);
-  expect((await send(issueComment(2, "Fix the login form", 21, "Ready for review", true))).status).toBe(200);
+  expect((await send(issueComment(2, "Fix the login form", 21, "Ready for review", { onPullRequest: true }))).status).toBe(200);
   expect((await send(reviewComment(2, "Fix the login form", 22, "Rename this variable"))).status).toBe(200);
 
   await page.goto(service.url);

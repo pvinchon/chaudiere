@@ -1,9 +1,13 @@
 mod comment;
 mod event;
+mod session;
+mod task;
 mod thread;
 
 pub use comment::Comment;
 pub use event::Event;
+pub use session::Session;
+pub use task::{Task, TaskState};
 pub use thread::{Thread, ThreadKind};
 pub use toasty::Db;
 

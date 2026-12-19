@@ -2,7 +2,7 @@ use hmac::{Hmac, Mac};
 use serde::Deserialize;
 use sha2::Sha256;
 
-use crate::{Change, CommentSnapshot, Repo, ThreadKind, ThreadSnapshot};
+use crate::{Change, CommentSnapshot, Post, Repo, ThreadKind, ThreadSnapshot};
 
 pub fn signature_is_valid(secret: &str, body: &[u8], header: &str) -> bool {
     let Some(hex_digest) = header.strip_prefix("sha256=") else {
@@ -42,9 +42,11 @@ struct Repository {
 struct Issue {
     number: u64,
     title: String,
+    body: Option<String>,
     state: String,
     user: User,
     html_url: String,
+    author_association: Option<String>,
     pull_request: Option<serde_json::Value>,
 }
 
@@ -54,6 +56,7 @@ struct Comment {
     user: User,
     body: String,
     html_url: String,
+    author_association: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -65,6 +68,34 @@ struct Payload {
     comment: Option<Comment>,
 }
 
+fn can_write(association: Option<&str>) -> bool {
+    matches!(association, Some("OWNER" | "MEMBER" | "COLLABORATOR"))
+}
+
+fn kind_of(issue: &Issue) -> ThreadKind {
+    if issue.pull_request.is_some() {
+        ThreadKind::PullRequest
+    } else {
+        ThreadKind::Issue
+    }
+}
+
+fn opened(action: &str, issue: &Issue) -> Option<Post> {
+    (action == "opened").then(|| Post {
+        author: issue.user.login.clone(),
+        body: issue.body.clone().unwrap_or_default(),
+        can_write: can_write(issue.author_association.as_deref()),
+    })
+}
+
+fn created(action: &str, comment: &Comment) -> Option<Post> {
+    (action == "created").then(|| Post {
+        author: comment.user.login.clone(),
+        body: comment.body.clone(),
+        can_write: can_write(comment.author_association.as_deref()),
+    })
+}
+
 fn thread(repository: Repository, issue: Issue, kind: ThreadKind) -> ThreadSnapshot {
     ThreadSnapshot {
         repo: Repo {
@@ -74,6 +105,7 @@ fn thread(repository: Repository, issue: Issue, kind: ThreadKind) -> ThreadSnaps
         number: issue.number,
         kind,
         title: issue.title,
+        body: issue.body.unwrap_or_default(),
         open: issue.state == "open",
         author: issue.user.login,
         url: issue.html_url,
@@ -97,32 +129,32 @@ pub fn parse(event: &str, body: &[u8]) -> anyhow::Result<Option<Change>> {
     let action = payload.action.unwrap_or_default();
     let change = match (event, payload.issue, payload.pull_request, payload.comment) {
         ("issues", Some(issue), _, _) => {
-            let kind = if issue.pull_request.is_some() {
-                ThreadKind::PullRequest
-            } else {
-                ThreadKind::Issue
-            };
-            Some(Change::Thread(thread(repository, issue, kind)))
+            let opened = opened(&action, &issue);
+            let kind = kind_of(&issue);
+            Some(Change::Thread {
+                thread: thread(repository, issue, kind),
+                opened,
+            })
         }
-        ("pull_request", _, Some(pull), _) => Some(Change::Thread(thread(
-            repository,
-            pull,
-            ThreadKind::PullRequest,
-        ))),
+        ("pull_request", _, Some(pull), _) => {
+            let opened = opened(&action, &pull);
+            Some(Change::Thread {
+                thread: thread(repository, pull, ThreadKind::PullRequest),
+                opened,
+            })
+        }
         ("issue_comment", Some(issue), _, Some(body)) if action != "deleted" => {
-            let kind = if issue.pull_request.is_some() {
-                ThreadKind::PullRequest
-            } else {
-                ThreadKind::Issue
-            };
+            let kind = kind_of(&issue);
             Some(Change::Comment {
                 thread: thread(repository, issue, kind),
+                created: created(&action, &body),
                 comment: comment(body),
             })
         }
         ("pull_request_review_comment", _, Some(pull), Some(body)) if action != "deleted" => {
             Some(Change::Comment {
                 thread: thread(repository, pull, ThreadKind::PullRequest),
+                created: created(&action, &body),
                 comment: comment(body),
             })
         }
@@ -139,7 +171,7 @@ mod tests {
 
     fn issue(extra: &str) -> String {
         format!(
-            r#"{{"number": 7, "title": "Fix it", "state": "open", "user": {{"login": "ann"}}, "html_url": "https://github.com/acme/app/issues/7"{extra}}}"#
+            r#"{{"number": 7, "title": "Fix it", "body": "Please", "state": "open", "user": {{"login": "ann"}}, "html_url": "https://github.com/acme/app/issues/7", "author_association": "OWNER"{extra}}}"#
         )
     }
 
@@ -164,9 +196,11 @@ mod tests {
             r#"{{"action": "opened", "issue": {}, {REPOSITORY}}}"#,
             issue("")
         );
-        let Some(Change::Thread(thread)) = parse("issues", body.as_bytes()).unwrap() else {
+        let Some(Change::Thread { thread, opened }) = parse("issues", body.as_bytes()).unwrap()
+        else {
             panic!("expected a thread");
         };
+        assert_eq!(opened.unwrap().author, "ann");
         assert_eq!(thread.id(), "acme/app#7");
         assert_eq!(thread.kind, ThreadKind::Issue);
         assert!(thread.open);
@@ -179,8 +213,9 @@ mod tests {
             r#"{{"action": "created", "issue": {}, "comment": {{"id": 99, "user": {{"login": "bob"}}, "body": "Looks good", "html_url": "u"}}, {REPOSITORY}}}"#,
             issue(r#", "pull_request": {}"#)
         );
-        let Some(Change::Comment { thread, comment }) =
-            parse("issue_comment", body.as_bytes()).unwrap()
+        let Some(Change::Comment {
+            thread, comment, ..
+        }) = parse("issue_comment", body.as_bytes()).unwrap()
         else {
             panic!("expected a comment");
         };
@@ -194,6 +229,42 @@ mod tests {
         let body = format!(r#"{{"zen": "Keep it simple", {REPOSITORY}}}"#);
         assert_eq!(parse("ping", body.as_bytes()).unwrap(), None);
         assert_eq!(parse("ping", br#"{"zen": "x"}"#).unwrap(), None);
+    }
+
+    #[test]
+    fn only_owners_members_and_collaborators_can_write() {
+        let comment = |association: &str| {
+            format!(
+                r#"{{"action": "created", "issue": {}, "comment": {{"id": 5, "user": {{"login": "eve"}}, "body": "@bot", "html_url": "u", "author_association": "{association}"}}, {REPOSITORY}}}"#,
+                issue("")
+            )
+        };
+        for (association, expected) in [
+            ("OWNER", true),
+            ("MEMBER", true),
+            ("COLLABORATOR", true),
+            ("CONTRIBUTOR", false),
+            ("NONE", false),
+        ] {
+            let change = parse("issue_comment", comment(association).as_bytes())
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                change.new_post().unwrap().can_write,
+                expected,
+                "{association}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_edit_is_not_a_new_post() {
+        let body = format!(
+            r#"{{"action": "edited", "issue": {}, {REPOSITORY}}}"#,
+            issue("")
+        );
+        let change = parse("issues", body.as_bytes()).unwrap().unwrap();
+        assert_eq!(change.new_post(), None);
     }
 
     #[test]

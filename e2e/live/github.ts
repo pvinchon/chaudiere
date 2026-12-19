@@ -55,3 +55,7 @@ export async function openIssue(repo: string, title: string, body = ""): Promise
 export async function commentOn(repo: string, number: number, body: string): Promise<{ id: number }> {
   return (await call("POST", `/repos/${org()}/${repo}/issues/${number}/comments`, { body })).json();
 }
+
+export async function comments(repo: string, number: number): Promise<{ id: number; body: string; user: { login: string } }[]> {
+  return (await call("GET", `/repos/${org()}/${repo}/issues/${number}/comments`)).json();
+}
