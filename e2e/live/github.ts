@@ -1,0 +1,49 @@
+const API = "https://api.github.com";
+
+export type Repo = { name: string; html_url: string; created_at: string };
+
+const env = (name: string) => {
+  const value = process.env[name];
+  if (!value) throw new Error(`${name} is not set; run live tests through make live`);
+  return value;
+};
+
+async function call(method: string, path: string, body?: unknown) {
+  const response = await fetch(`${API}${path}`, {
+    method,
+    headers: {
+      authorization: `Bearer ${env("TEST_ORG_TOKEN")}`,
+      accept: "application/vnd.github+json",
+      "x-github-api-version": "2022-11-28",
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!response.ok && response.status !== 404) {
+    throw new Error(`${method} ${path}: ${response.status} ${await response.text()}`);
+  }
+  return response;
+}
+
+const org = () => env("TEST_ORG");
+
+export async function createRepo(name: string): Promise<Repo> {
+  const response = await call("POST", `/orgs/${org()}/repos`, { name, auto_init: true, private: false });
+  return response.json();
+}
+
+export async function deleteRepo(name: string) {
+  await call("DELETE", `/repos/${org()}/${name}`);
+}
+
+export async function repoExists(name: string) {
+  return (await call("GET", `/repos/${org()}/${name}`)).status === 200;
+}
+
+export async function listRepos(): Promise<Repo[]> {
+  const repos: Repo[] = [];
+  for (let page = 1; ; page++) {
+    const batch: Repo[] = await (await call("GET", `/orgs/${org()}/repos?type=all&per_page=100&page=${page}`)).json();
+    repos.push(...batch);
+    if (batch.length < 100) return repos;
+  }
+}

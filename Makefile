@@ -1,0 +1,42 @@
+SERVICE  := apps/service
+E2E      := e2e
+COMPOSE  := docker compose
+DATABASE := $(shell node $(E2E)/support/builder.ts database $(CURDIR))
+
+export DATABASE_URL := postgresql://$(DATABASE_USER):$(DATABASE_PASSWORD)@localhost:$(DATABASE_PORT)/$(DATABASE)
+
+.PHONY: dev check fmt build e2e e2e-deps live test docker-up docker-down database
+
+dev: docker-up database
+	cd $(SERVICE) && topcoat dev
+
+check:
+	topcoat fmt --check --rustfmt apps platform
+	cargo clippy --workspace --all-targets -- -D warnings
+	cargo test --workspace
+
+fmt:
+	topcoat fmt --rustfmt apps platform
+
+build:
+	topcoat asset bundle --package service
+
+e2e-deps:
+	cd $(E2E) && npm ci --no-audit --no-fund && npx playwright install $(if $(CI),--with-deps )chromium
+
+e2e: docker-up build e2e-deps
+	cd $(E2E) && npx playwright test --project=e2e $(ARGS)
+
+live: docker-up build e2e-deps
+	cd $(E2E) && MISE_ENV=live mise exec -- npx playwright test --project=live --workers=1 $(ARGS)
+
+test: check e2e live
+
+docker-up:
+	$(COMPOSE) up -d --wait
+
+docker-down:
+	$(COMPOSE) down
+
+database: docker-up
+	$(COMPOSE) exec -T postgres sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" -tAc "SELECT 1 FROM pg_database WHERE datname = '\''$(DATABASE)'\''" | grep -q 1 || createdb -U "$$POSTGRES_USER" $(DATABASE)'

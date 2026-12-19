@@ -1,0 +1,45 @@
+---
+name: start
+description: Run Chaudiere locally, run its test tiers, and get past a port or database that is already taken. Use when asked to start, run or open the dashboard, to run the e2e or live tests, or when `make dev` or `make docker-up` fails because a port is in use.
+---
+
+# Starting Chaudiere
+
+Docker must be running, and mise must have installed the tools in `mise.toml`. Everything runs through mise, from the repository root:
+
+```sh
+mise exec -- make dev
+```
+
+This starts the shared Postgres container, creates this checkout's database if it is missing, then runs `topcoat dev`, which serves the dashboard at http://127.0.0.1:3000 and rebuilds on every change. If 3000 is taken, `topcoat dev` moves to the next free port and prints it.
+
+## Worktrees
+
+Every checkout shares one Postgres container (Compose project `chaudiere`, port `DATABASE_PORT`, 5600 by default). The main checkout uses the database `chaudiere`; a worktree under `.claude/worktrees/<name>` uses `chaudiere_<name>`, created by `make database`. Nothing needs configuring per worktree: secrets come from the main checkout's `mise.local.toml` through mise's parent-folder lookup.
+
+If 5600 is taken by something else, set another port in `mise.local.toml`:
+
+```toml
+[env]
+DATABASE_PORT = "5601"
+```
+
+## Tests
+
+Run the fastest tier first and stop at the first failure:
+
+```sh
+mise exec -- make check
+mise exec -- make e2e
+mise exec -- make live
+```
+
+`make e2e ARGS="tests/<file>.ts"` runs one spec. Each e2e test starts its own copy of the service on a free port with its own database, and drops it afterwards. Videos and traces land in `e2e/test-results/`.
+
+`make live` needs these keys in the main checkout's `mise.local.toml`, under `[env]`: `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`, `TEST_ORG_TOKEN`, `ANTHROPIC_API_KEY`. `mise.live.toml` lists them, and `make live` fails straight away if one is missing. A new App comes from `node scripts/create-github-app.mjs <org> <name>`.
+
+## Stop it
+
+```sh
+mise exec -- make docker-down
+```

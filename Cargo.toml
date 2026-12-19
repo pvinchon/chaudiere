@@ -1,0 +1,19 @@
+[workspace]
+resolver = "3"
+members = ["apps/*", "platform/*"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[workspace.dependencies]
+toasty = { version = "=0.11.0", features = ["postgresql"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
+topcoat = { version = "=0.12.1", default-features = false }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
