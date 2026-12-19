@@ -42,7 +42,10 @@ async function waitForHealth(url: string, exited: () => boolean) {
   throw new Error(`the service at ${url} never became healthy`);
 }
 
-export async function startService({ database = uniqueDatabase() } = {}): Promise<Service> {
+export async function startService({
+  database = uniqueDatabase(),
+  env: extra = {},
+}: { database?: string; env?: Record<string, string> } = {}): Promise<Service> {
   postgres("createdb", database);
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
@@ -52,6 +55,7 @@ export async function startService({ database = uniqueDatabase() } = {}): Promis
       PORT: String(port),
       DATABASE_URL: `postgresql://${env("DATABASE_USER")}:${env("DATABASE_PASSWORD")}@localhost:${env("DATABASE_PORT")}/${database}`,
       RUST_LOG: "warn",
+      ...extra,
     },
     stdio: ["ignore", "inherit", "inherit"],
   });

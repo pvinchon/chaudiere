@@ -1,0 +1,113 @@
+use std::sync::Arc;
+
+use jsonwebtoken::EncodingKey;
+use octocrab::{Octocrab, models::AppId};
+use serde::Deserialize;
+
+use crate::Repo;
+
+#[derive(Clone)]
+pub struct GitHub {
+    app: Arc<Octocrab>,
+}
+
+#[derive(Deserialize)]
+struct Owner {
+    login: String,
+}
+
+#[derive(Deserialize)]
+struct RawRepo {
+    name: String,
+    owner: Owner,
+}
+
+#[derive(Deserialize)]
+struct RepositoriesPage {
+    repositories: Vec<RawRepo>,
+}
+
+#[derive(Deserialize)]
+struct TreeEntry {
+    path: String,
+    #[serde(rename = "type")]
+    kind: String,
+}
+
+#[derive(Deserialize)]
+struct Tree {
+    tree: Vec<TreeEntry>,
+}
+
+const PAGE_SIZE: usize = 100;
+const EMPTY_REPOSITORY: u16 = 409;
+
+impl GitHub {
+    pub fn new(app_id: u64, private_key: &str) -> anyhow::Result<Self> {
+        let key = EncodingKey::from_rsa_pem(private_key.as_bytes())?;
+        let app = Octocrab::builder().app(AppId(app_id), key).build()?;
+        Ok(Self { app: Arc::new(app) })
+    }
+
+    async fn installations(&self) -> anyhow::Result<Vec<Octocrab>> {
+        let page = self.app.apps().installations().per_page(100).send().await?;
+        page.items
+            .iter()
+            .map(|installation| Ok(self.app.installation(installation.id)?))
+            .collect()
+    }
+
+    async fn installation_for(&self, repo: &Repo) -> anyhow::Result<Octocrab> {
+        let installation = self
+            .app
+            .apps()
+            .get_repository_installation(&repo.owner, &repo.name)
+            .await?;
+        Ok(self.app.installation(installation.id)?)
+    }
+
+    pub async fn repos(&self) -> anyhow::Result<Vec<Repo>> {
+        let mut repos = Vec::new();
+        for client in self.installations().await? {
+            for page in 1.. {
+                let query = [
+                    ("per_page", PAGE_SIZE.to_string()),
+                    ("page", page.to_string()),
+                ];
+                let batch: RepositoriesPage = client
+                    .get("/installation/repositories", Some(&query))
+                    .await?;
+                let count = batch.repositories.len();
+                repos.extend(batch.repositories.into_iter().map(|raw| Repo {
+                    owner: raw.owner.login,
+                    name: raw.name,
+                }));
+                if count < PAGE_SIZE {
+                    break;
+                }
+            }
+        }
+        repos.sort_by_key(Repo::full_name);
+        Ok(repos)
+    }
+
+    pub async fn paths(&self, repo: &Repo) -> anyhow::Result<Vec<String>> {
+        let client = self.installation_for(repo).await?;
+        let route = format!("/repos/{}/{}/git/trees/HEAD", repo.owner, repo.name);
+        let tree: Result<Tree, _> = client.get(route, Some(&[("recursive", "1")])).await;
+        match tree {
+            Ok(tree) => Ok(tree
+                .tree
+                .into_iter()
+                .filter(|entry| entry.kind == "blob")
+                .map(|entry| entry.path)
+                .collect()),
+            Err(octocrab::Error::GitHub { source, .. })
+                if source.status_code.as_u16() == EMPTY_REPOSITORY =>
+            {
+                Ok(Vec::new())
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+}

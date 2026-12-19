@@ -6,9 +6,12 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+anyhow.workspace = true
+codehost = { path = "../../platform/codehost" }
 database = { path = "../../platform/database" }
+serde.workspace = true
 tokio.workspace = true
-topcoat = { workspace = true, features = ["asset", "discover", "router", "serve", "tailwind", "view"] }
+topcoat = { workspace = true, features = ["anyhow", "asset", "discover", "router", "serve", "tailwind", "view"] }
 
 [build-dependencies]
 topcoat = { workspace = true, features = ["tailwind"] }

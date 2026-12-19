@@ -25,7 +25,15 @@ async fn shell(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
                 <link rel="stylesheet" href=(tailwind::stylesheet!())>
                 topcoat::dev::script()
             </head>
-            <body class="bg-stone-50 text-stone-900">(slot)</body>
+            <body class="bg-stone-50 text-stone-900">
+                <nav class="border-b border-stone-200 bg-white">
+                    <div class="mx-auto flex max-w-4xl gap-6 px-6 py-3 text-sm">
+                        <a href="/" class="font-semibold">"Chaudiere"</a>
+                        <a href="/repos">"Repos"</a>
+                    </div>
+                </nav>
+                (slot)
+            </body>
         </html>
     })
 }

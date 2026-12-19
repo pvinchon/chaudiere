@@ -13,6 +13,10 @@ mise exec -- make dev
 
 This starts the shared Postgres container, creates this checkout's database if it is missing, then runs `topcoat dev`, which serves the dashboard at http://127.0.0.1:3000 and rebuilds on every change. If 3000 is taken, `topcoat dev` moves to the next free port and prints it.
 
+## Code host
+
+`CODE_HOST` is `fake` by default: the dashboard starts with an empty, in-memory code host that the e2e tests seed through `/_fake/*`. To browse the real test org, run `CODE_HOST=github MISE_ENV=live mise exec -- make dev`.
+
 ## Worktrees
 
 Every checkout shares one Postgres container (Compose project `chaudiere`, port `DATABASE_PORT`, 5600 by default). The main checkout uses the database `chaudiere`; a worktree under `.claude/worktrees/<name>` uses `chaudiere_<name>`, created by `make database`. Nothing needs configuring per worktree: secrets come from the main checkout's `mise.local.toml` through mise's parent-folder lookup.
