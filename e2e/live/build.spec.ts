@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { putFiles } from "./app.ts";
-import { commentOn, comments, createRepo, deleteRepo, openIssue, pullCommits, pulls } from "./github.ts";
+import { commentOn, comments, createRepo, deleteRepo, issueState, mergePull, openIssue, pullCommits, pulls } from "./github.ts";
 import { repoName } from "./run.ts";
 import { settled } from "./tasks.ts";
 import { liveService } from "./tunnel.ts";
@@ -14,7 +14,7 @@ jobs:
       - run: "true"
 `;
 
-test("Claude writes the tests and the change, reviewers approve each, and the bot opens a PR with progress comments", async ({ page }) => {
+test("Claude writes the tests and the change, reviewers approve each, the bot opens a PR with progress comments, and merging it closes the issue", async ({ page }) => {
   test.setTimeout(25 * 60_000);
   const org = process.env.TEST_ORG;
   const bot = process.env.GITHUB_APP_SLUG;
@@ -55,8 +55,12 @@ test("Claude writes the tests and the change, reviewers approve each, and the bo
     const onIssue = (await comments(repo, issue.number)).map((c) => c.body);
     expect(onIssue.some((body) => body.includes(pull.html_url))).toBe(true);
 
-    await page.goto(pull.html_url);
     await page.goto(`${pull.html_url}/files`);
+
+    await mergePull(repo, pull.number);
+    await settled(page, service.url, thread, (state) => state === "done");
+    expect(await issueState(repo, issue.number)).toBe("closed");
+    await page.goto(issue.html_url);
   } finally {
     await stop();
     await deleteRepo(repo);

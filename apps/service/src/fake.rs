@@ -36,6 +36,30 @@ async fn pulls(cx: &Cx) -> Result<Json<Vec<FakePull>>> {
 }
 
 #[derive(Deserialize)]
+struct Merge {
+    owner: String,
+    name: String,
+    number: u64,
+}
+
+#[route(POST "/_fake/merge")]
+async fn merge(cx: &Cx, Json(merge): Json<Merge>) -> Result<&'static str> {
+    let repo = Repo {
+        owner: merge.owner,
+        name: merge.name,
+    };
+    fake(cx)?
+        .merge(&repo, merge.number)
+        .map_err(topcoat::Error::from_anyhow)?;
+    Ok("merged")
+}
+
+#[route(GET "/_fake/closed")]
+async fn closed(cx: &Cx) -> Result<Json<Vec<String>>> {
+    Ok(Json(fake(cx)?.closed()))
+}
+
+#[derive(Deserialize)]
 struct FailCi {
     owner: String,
     name: String,

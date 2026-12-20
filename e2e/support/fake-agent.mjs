@@ -60,6 +60,13 @@ const answers = {
     const fixed = build("ci_fixer", { [`src/ci-fix-${turn}.txt`]: "fixed\n" });
     return fixed.done ? { ...fixed, summary: `The logs said: ${log}` } : fixed;
   },
+  planner: () => {
+    const parts = Number(prompt.match(/The agreed plan has (\d+) pull requests/)?.[1] ?? 1);
+    const part = Number(prompt.match(/The current one is part (\d+)/)?.[1] ?? 1);
+    return part >= parts
+      ? { done: true, comment: "All merged, so this issue is done." }
+      : { done: false, comment: `Part ${part} is merged; starting part ${part + 1}.` };
+  },
   test_reviewer: () => script.test_reviewer?.[turn - 1] ?? { approved: true, reasons: "The tests cover the goal." },
   implementation_reviewer: () =>
     script.implementation_reviewer?.[turn - 1] ?? { approved: true, reasons: "The change meets the goal." },

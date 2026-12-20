@@ -109,6 +109,29 @@ async fn threads(cx: &Cx) -> Result<impl View> {
                                     </li>
                                 }
                             </ol>
+                            <ol class="mt-1 list-decimal pl-8 text-sm">
+                                for (at, part) in agents::plan_of(task)
+                                    .into_iter()
+                                    .enumerate() {
+                                    <li
+                                        data-part=(at + 1)
+                                        data-merged=(if task.state == TaskState::Done
+                                            || (at as i64) < task.part {
+                                            "true"
+                                        } else {
+                                            "false"
+                                        })
+                                        class=(if (at as i64) == task.part
+                                            && task.state != TaskState::Done {
+                                            "font-medium"
+                                        } else {
+                                            "text-stone-500"
+                                        })
+                                    >
+                                        (part)
+                                    </li>
+                                }
+                            </ol>
                         }
                         <ul
                             class="mt-2 space-y-1 border-l border-stone-200 pl-4 text-sm"

@@ -47,6 +47,12 @@ pub struct CiResult {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Merged {
+    pub repo: Repo,
+    pub branch: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
     Thread {
         thread: ThreadSnapshot,

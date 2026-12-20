@@ -187,6 +187,17 @@ impl GitHub {
         })
     }
 
+    pub async fn close_issue(&self, repo: &Repo, number: u64) -> anyhow::Result<()> {
+        let client = self.installation_for(repo).await?;
+        let _: serde_json::Value = client
+            .patch(
+                format!("/repos/{}/{}/issues/{number}", repo.owner, repo.name),
+                Some(&serde_json::json!({ "state": "closed", "state_reason": "completed" })),
+            )
+            .await?;
+        Ok(())
+    }
+
     pub async fn ci_logs(&self, repo: &Repo, branch: &str) -> anyhow::Result<String> {
         let client = self.installation_for(repo).await?;
         let base = format!("/repos/{}/{}/actions", repo.owner, repo.name);

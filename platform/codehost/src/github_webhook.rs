@@ -2,7 +2,7 @@ use hmac::{Hmac, Mac};
 use serde::Deserialize;
 use sha2::Sha256;
 
-use crate::{Change, CiResult, CommentSnapshot, Post, Repo, ThreadKind, ThreadSnapshot};
+use crate::{Change, CiResult, CommentSnapshot, Merged, Post, Repo, ThreadKind, ThreadSnapshot};
 
 pub fn signature_is_valid(secret: &str, body: &[u8], header: &str) -> bool {
     let Some(hex_digest) = header.strip_prefix("sha256=") else {
@@ -158,6 +158,45 @@ pub fn parse_ci(event: &str, body: &[u8]) -> anyhow::Result<Option<CiResult>> {
     }))
 }
 
+#[derive(Deserialize)]
+struct Head {
+    #[serde(rename = "ref")]
+    branch: String,
+}
+
+#[derive(Deserialize)]
+struct MergedPull {
+    merged: Option<bool>,
+    head: Option<Head>,
+}
+
+#[derive(Deserialize)]
+struct MergePayload {
+    action: String,
+    pull_request: MergedPull,
+    repository: Repository,
+}
+
+pub fn parse_merge(event: &str, body: &[u8]) -> anyhow::Result<Option<Merged>> {
+    if event != "pull_request" {
+        return Ok(None);
+    }
+    let payload: MergePayload = serde_json::from_slice(body)?;
+    let (Some(true), Some(head)) = (payload.pull_request.merged, payload.pull_request.head) else {
+        return Ok(None);
+    };
+    if payload.action != "closed" {
+        return Ok(None);
+    }
+    Ok(Some(Merged {
+        repo: Repo {
+            owner: payload.repository.owner.login,
+            name: payload.repository.name,
+        },
+        branch: head.branch,
+    }))
+}
+
 pub fn parse(event: &str, body: &[u8]) -> anyhow::Result<Option<Change>> {
     let payload: Payload = serde_json::from_slice(body)?;
     let Some(repository) = payload.repository else {
@@ -236,6 +275,25 @@ mod tests {
         let passed =
             parse_ci("check_suite", suite("completed", r#""success""#).as_bytes()).unwrap();
         assert!(passed.unwrap().passed);
+    }
+
+    #[test]
+    fn a_merged_pull_request_names_its_branch() {
+        let body = |action: &str, merged: bool| {
+            format!(
+                r#"{{"action": "{action}", "pull_request": {{"merged": {merged}, "head": {{"ref": "chaudiere/7"}}}}, {REPOSITORY}}}"#
+            )
+        };
+        let merged = parse_merge("pull_request", body("closed", true).as_bytes()).unwrap();
+        assert_eq!(merged.unwrap().branch, "chaudiere/7");
+        assert_eq!(
+            parse_merge("pull_request", body("closed", false).as_bytes()).unwrap(),
+            None
+        );
+        assert_eq!(
+            parse_merge("pull_request", body("opened", false).as_bytes()).unwrap(),
+            None
+        );
     }
 
     #[test]

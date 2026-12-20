@@ -48,7 +48,7 @@ export async function listRepos(): Promise<Repo[]> {
   }
 }
 
-export async function openIssue(repo: string, title: string, body = ""): Promise<{ number: number }> {
+export async function openIssue(repo: string, title: string, body = ""): Promise<{ number: number; html_url: string }> {
   return (await call("POST", `/repos/${org()}/${repo}/issues`, { title, body })).json();
 }
 
@@ -66,4 +66,13 @@ export async function pulls(repo: string): Promise<{ number: number; head: { ref
 
 export async function pullCommits(repo: string, number: number): Promise<{ commit: { message: string } }[]> {
   return (await call("GET", `/repos/${org()}/${repo}/pulls/${number}/commits`)).json();
+}
+
+export async function mergePull(repo: string, number: number) {
+  const response = await call("PUT", `/repos/${org()}/${repo}/pulls/${number}/merge`, { merge_method: "squash" });
+  if (!response.ok) throw new Error(`merging failed: ${response.status} ${await response.text()}`);
+}
+
+export async function issueState(repo: string, number: number): Promise<string> {
+  return (await (await call("GET", `/repos/${org()}/${repo}/issues/${number}`)).json()).state;
 }

@@ -35,3 +35,16 @@ export async function failCi(service: Service, branch: string, log: string, owne
   });
   if (!response.ok) throw new Error(`failing CI failed: ${response.status}`);
 }
+
+export async function merge(service: Service, number: number, owner = "acme", name = "app") {
+  const response = await fetch(`${service.url}/_fake/merge`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ owner, name, number }),
+  });
+  if (!response.ok) throw new Error(`merging failed: ${response.status} ${await response.text()}`);
+}
+
+export async function closedIssues(service: Service): Promise<string[]> {
+  return (await fetch(`${service.url}/_fake/closed`)).json();
+}

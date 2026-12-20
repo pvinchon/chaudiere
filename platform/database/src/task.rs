@@ -27,6 +27,10 @@ pub struct Task {
 
     pub feedback: Option<String>,
 
+    pub plan: Option<String>,
+
+    pub part: i64,
+
     pub created_at: Timestamp,
 
     pub updated_at: Timestamp,

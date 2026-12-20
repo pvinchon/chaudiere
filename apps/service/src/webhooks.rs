@@ -49,8 +49,10 @@ async fn github(cx: &Cx, body: Bytes) -> Result<&'static str> {
             let incoming = inbox::incoming(agents, change.as_ref())
                 .await
                 .map_err(topcoat::Error::from_anyhow)?;
+            let merged = github_webhook::parse_merge(event, &body)
+                .map_err(|error| bad_request(error.to_string()))?;
             let bot = agents.bot_login();
-            inbox::receive(&agents.db, &bot, incoming, delivery, event, change).await?
+            inbox::receive(&agents.db, &bot, incoming, delivery, event, change, merged).await?
         }
     };
     match receipt {

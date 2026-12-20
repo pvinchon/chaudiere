@@ -31,6 +31,7 @@ pub struct Fake {
     comments: Arc<Mutex<Vec<String>>>,
     pulls: Arc<Mutex<Vec<FakePull>>>,
     ci_logs: Arc<Mutex<Vec<(String, String, String)>>>,
+    closed: Arc<Mutex<Vec<String>>>,
 }
 
 const FIRST_PULL: u64 = 1000;
@@ -59,6 +60,7 @@ impl Fake {
             comments: Default::default(),
             pulls: Default::default(),
             ci_logs: Default::default(),
+            closed: Default::default(),
         }
     }
 
@@ -142,6 +144,37 @@ impl Fake {
 
     pub fn pulls(&self) -> Vec<FakePull> {
         self.pulls.lock().unwrap().clone()
+    }
+
+    pub fn close_issue(&self, repo: &Repo, number: u64) {
+        self.closed
+            .lock()
+            .unwrap()
+            .push(format!("{}#{number}", repo.full_name()));
+    }
+
+    pub fn closed(&self) -> Vec<String> {
+        self.closed.lock().unwrap().clone()
+    }
+
+    pub fn merge(&self, repo: &Repo, number: u64) -> anyhow::Result<()> {
+        let pull = self
+            .pulls()
+            .into_iter()
+            .find(|pull| pull.repo == repo.full_name() && pull.number == number)
+            .context("no such pull request")?;
+        let bare = self
+            .root
+            .join(&repo.owner)
+            .join(format!("{}.git", repo.name));
+        git(
+            &bare,
+            &[
+                "update-ref",
+                &format!("refs/heads/{}", pull.base),
+                &format!("refs/heads/{}", pull.head),
+            ],
+        )
     }
 
     pub fn fail_ci(&self, repo: &Repo, branch: &str, log: &str) {

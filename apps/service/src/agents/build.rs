@@ -8,8 +8,8 @@ use jiff::Timestamp;
 use serde::Deserialize;
 
 use super::{
-    Agents, Built, CI_FIXER, IMPLEMENTATION_REVIEWER, IMPLEMENTER, MERGE, TEST_REVIEWER, TESTER,
-    Work, run,
+    Agents, Built, CI_FIXER, Decision, IMPLEMENTATION_REVIEWER, IMPLEMENTER, MERGE, PLANNER,
+    TEST_REVIEWER, TESTER, Work, plan_of, run,
 };
 
 const DIFF_LIMIT: usize = 60_000;
@@ -88,7 +88,10 @@ impl Agents {
             .task
             .branch
             .clone()
-            .unwrap_or_else(|| format!("chaudiere/{}", context.thread.number));
+            .unwrap_or_else(|| match context.task.part {
+                0 => format!("chaudiere/{}", context.thread.number),
+                part => format!("chaudiere/{}-{}", context.thread.number, part + 1),
+            });
         let token = self.code_host.repo_token(&context.repo).await?;
         let url = self.code_host.clone_url(&context.repo, &token).await;
         if work.join(".git").exists() {
@@ -339,6 +342,45 @@ impl Agents {
         self.escalate(context, builder, attempts, &why).await
     }
 
+    pub(super) async fn plan_next(&self, context: &Work<'_>) -> anyhow::Result<()> {
+        let task = context.task;
+        let merged = format!(
+            "The pull request for part {} was just merged.",
+            task.part + 1
+        );
+        let decision: Decision = self.converse(context, PLANNER, Some(merged)).await?;
+        self.reply(context.thread, &decision.comment).await?;
+        let mut db = self.db.clone();
+        if decision.done {
+            self.code_host
+                .close_issue(&context.repo, context.thread.number as u64)
+                .await?;
+            return self.set(task.id, TaskState::Done, None).await;
+        }
+        let mut plan = plan_of(task);
+        if plan.is_empty() {
+            plan.push(context.thread.title.clone());
+        }
+        let part = task.part + 1;
+        if plan.len() <= part as usize {
+            plan.push(decision.next.unwrap_or(decision.comment));
+        }
+        Task::filter_by_id(task.id)
+            .update()
+            .plan(Some(serde_json::to_string(&plan)?))
+            .part(part)
+            .branch(None)
+            .pull(None)
+            .attempts(0)
+            .feedback(None)
+            .state(TaskState::Queued)
+            .stage(TESTER)
+            .updated_at(Timestamp::now())
+            .exec(&mut db)
+            .await?;
+        Ok(())
+    }
+
     async fn escalate(
         &self,
         context: &Work<'_>,
@@ -378,18 +420,26 @@ impl Agents {
             None => {
                 self.git(&checkout.work, &["push", "-q", "origin", &checkout.branch])
                     .await?;
+                let plan = plan_of(&task);
+                let title = match plan.len() {
+                    0 | 1 => context.thread.title.clone(),
+                    parts => format!(
+                        "{} (part {} of {parts})",
+                        context.thread.title,
+                        task.part + 1
+                    ),
+                };
                 let opened = self
                     .code_host
                     .open_pull(
                         &context.repo,
                         &checkout.branch,
                         &checkout.base,
-                        &context.thread.title,
+                        &title,
                         &format!(
-                            "Closes #{}.\n\nOpened by {} for #{}.",
+                            "Part of #{}.\n\nOpened by {}.",
                             context.thread.number,
                             self.bot_login(),
-                            context.thread.number
                         ),
                     )
                     .await?;
@@ -397,8 +447,8 @@ impl Agents {
                     .repo(context.thread.repo.clone())
                     .number(opened.number as i64)
                     .kind(ThreadKind::PullRequest)
-                    .title(context.thread.title.clone())
-                    .body(format!("Closes #{}.", context.thread.number))
+                    .title(title)
+                    .body(format!("Part of #{}.", context.thread.number))
                     .open(true)
                     .author(self.bot_login())
                     .url(opened.url.clone())

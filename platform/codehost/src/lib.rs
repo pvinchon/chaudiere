@@ -4,7 +4,9 @@ mod github;
 pub mod github_webhook;
 mod health;
 
-pub use change::{Change, CiResult, CommentSnapshot, Post, ThreadKind, ThreadSnapshot, mentions};
+pub use change::{
+    Change, CiResult, CommentSnapshot, Merged, Post, ThreadKind, ThreadSnapshot, mentions,
+};
 pub use fake::{Fake, FakePull};
 pub use github::GitHub;
 pub use health::{Check, MISE_CONFIGS, checks};
@@ -96,6 +98,16 @@ impl CodeHost {
         match self {
             CodeHost::GitHub(github) => github.repo_token(repo).await,
             CodeHost::Fake(_) => Ok(format!("fake-token-for-{}", repo.full_name())),
+        }
+    }
+
+    pub async fn close_issue(&self, repo: &Repo, number: u64) -> anyhow::Result<()> {
+        match self {
+            CodeHost::GitHub(github) => github.close_issue(repo, number).await,
+            CodeHost::Fake(fake) => {
+                fake.close_issue(repo, number);
+                Ok(())
+            }
         }
     }
 

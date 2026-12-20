@@ -1,4 +1,4 @@
-use codehost::{Change, CiResult, CommentSnapshot, ThreadSnapshot, mentions};
+use codehost::{Change, CiResult, CommentSnapshot, Merged, ThreadSnapshot, mentions};
 use database::{Comment, Db, Event, Task, TaskState, Thread, ThreadKind};
 use jiff::Timestamp;
 use toasty::Executor;
@@ -152,6 +152,7 @@ pub async fn receive(
     delivery_id: &str,
     event: &str,
     change: Option<Change>,
+    merged: Option<Merged>,
 ) -> toasty::Result<Receipt> {
     let mut db = db.clone();
     let mut tx = db.transaction().await?;
@@ -191,6 +192,7 @@ pub async fn receive(
                     .state(TaskState::Queued)
                     .stage(agents::INTERVIEWER)
                     .attempts(0)
+                    .part(0)
                     .token(agents::token())
                     .created_at(now)
                     .updated_at(now)
@@ -234,6 +236,24 @@ pub async fn receive(
                 kick = Some(task.id);
             }
             _ => {}
+        }
+    }
+    if let Some(merged) = merged {
+        let prefix = format!("{}#", merged.repo.full_name());
+        let task = Task::filter_by_branch(Some(merged.branch))
+            .exec(&mut tx)
+            .await?
+            .into_iter()
+            .find(|task| task.thread_id.starts_with(&prefix));
+        if let Some(task) = task {
+            Task::filter_by_id(task.id)
+                .update()
+                .state(TaskState::Queued)
+                .stage(agents::PLANNER)
+                .updated_at(Timestamp::now())
+                .exec(&mut tx)
+                .await?;
+            kick = Some(task.id);
         }
     }
     tx.commit().await?;

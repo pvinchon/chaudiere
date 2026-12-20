@@ -19,6 +19,7 @@ pub const TESTER: &str = "tester";
 pub const IMPLEMENTER: &str = "implementer";
 pub const MERGE: &str = "merge";
 pub const CI_FIXER: &str = "ci_fixer";
+pub const PLANNER: &str = "planner";
 pub const TEST_REVIEWER: &str = "test_reviewer";
 pub const IMPLEMENTATION_REVIEWER: &str = "implementation_reviewer";
 
@@ -89,6 +90,23 @@ enum InterviewAction {
 struct Interview {
     action: InterviewAction,
     comment: String,
+    #[serde(default)]
+    plan: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Decision {
+    done: bool,
+    comment: String,
+    #[serde(default)]
+    next: Option<String>,
+}
+
+pub fn plan_of(task: &Task) -> Vec<String> {
+    task.plan
+        .as_deref()
+        .and_then(|plan| serde_json::from_str(plan).ok())
+        .unwrap_or_default()
 }
 
 fn parse<T: DeserializeOwned>(result: &str) -> anyhow::Result<T> {
@@ -246,6 +264,7 @@ impl Agents {
                     | TEST_REVIEWER
                     | IMPLEMENTATION_REVIEWER
                     | CI_FIXER
+                    | PLANNER
             )
         {
             return Ok(false);
@@ -284,11 +303,22 @@ impl Agents {
                         self.set(task_id, TaskState::WaitingOnUser, None).await?
                     }
                     InterviewAction::Start => {
+                        let plan = (interview.plan.len() > 1)
+                            .then(|| serde_json::to_string(&interview.plan))
+                            .transpose()?;
+                        let mut db = self.db.clone();
+                        Task::filter_by_id(task_id)
+                            .update()
+                            .plan(plan)
+                            .part(0)
+                            .exec(&mut db)
+                            .await?;
                         self.set(task_id, TaskState::Queued, Some(TESTER)).await?
                     }
                 }
             }
             TESTER | IMPLEMENTER | CI_FIXER => self.build(&context, &task.stage).await?,
+            PLANNER => self.plan_next(&context).await?,
             reviewer => self.review(&context, reviewer).await?,
         }
         Ok(true)
@@ -367,6 +397,19 @@ impl Agents {
             }
         };
         let mut message = format!("Agent: {agent}\n\n{body}");
+        let plan = plan_of(context.task);
+        if let Some(current) = plan.get(context.task.part as usize) {
+            message.push_str(&format!(
+                "\n\nThe agreed plan has {} pull requests, merged one after another:\n{}\n\nThe current one is part {}: {current}",
+                plan.len(),
+                plan.iter()
+                    .enumerate()
+                    .map(|(at, part)| format!("{}. {part}", at + 1))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                context.task.part + 1
+            ));
+        }
         if let Some(extra) = extra {
             message.push_str("\n\n");
             message.push_str(&extra);
