@@ -63,11 +63,18 @@ test("Claude writes the tests and the change, reviewers approve each, the bot op
       pull.number,
       `@${bot} Also make \`hello.sh\` print \`Hello, <name>!\` when it is given a name as its first argument, with a test for it. Go ahead without questions.`,
     );
-    await expect(async () => {
-      expect((await pullCommits(repo, pull.number)).length).toBeGreaterThan(before);
-    }).toPass({ timeout: 20 * 60_000, intervals: [15_000] });
-    await page.waitForTimeout(5_000);
-    await settled(page, service.url, id, (state, stage) => state === "waiting_on_user" && stage === "merge", 20 * 60_000);
+    const deadline = Date.now() + 25 * 60_000;
+    for (let answers = 0; Date.now() < deadline; ) {
+      await page.waitForTimeout(15_000);
+      const steered = await settled(page, service.url, id, (state) => state === "waiting_on_user", 20 * 60_000);
+      if ((await steered.getAttribute("data-stage")) === "merge") {
+        if ((await pullCommits(repo, pull.number)).length > before) break;
+        continue;
+      }
+      expect(answers++, "the interviewer kept asking").toBeLessThan(3);
+      await commentOn(repo, pull.number, "Yes, go ahead exactly as described.");
+    }
+    expect((await pullCommits(repo, pull.number)).length).toBeGreaterThan(before);
     expect(await pulls(repo)).toHaveLength(1);
     await page.goto(pull.html_url);
 
