@@ -39,21 +39,31 @@ export async function takeLiveLock(timeoutMs = 10 * 60_000) {
 
 const tunnelFile = () => resolve(dirname(lockPath()), "chaudiere-tunnel.json");
 
-async function answers(url: string) {
-  const status = await fetch(`${url}/webhooks/github`, { method: "POST" }).then((r) => r.status, () => 0);
-  return status === 401 || status === 502;
+async function ready(metrics: number) {
+  return fetch(`http://127.0.0.1:${metrics}/ready`, { signal: AbortSignal.timeout(5_000) }).then(
+    (r) => r.ok,
+    () => false,
+  );
 }
 
 async function keptTunnel(): Promise<{ port: number; url: string }> {
   try {
     const kept = JSON.parse(readFileSync(tunnelFile(), "utf8"));
-    if (alive(kept.pid) && (await answers(kept.url))) return kept;
+    if (alive(kept.pid) && (await ready(kept.metrics))) return kept;
     if (alive(kept.pid)) process.kill(kept.pid, "SIGTERM");
   } catch {}
   const port = await freePort();
+  const metrics = await freePort();
   const log = resolve(dirname(lockPath()), "chaudiere-tunnel.log");
   const out = openSync(log, "w");
-  const child = spawn("cloudflared", ["tunnel", "--no-autoupdate", "--url", `http://127.0.0.1:${port}`], {
+  const child = spawn("cloudflared", [
+    "tunnel",
+    "--no-autoupdate",
+    "--metrics",
+    `127.0.0.1:${metrics}`,
+    "--url",
+    `http://127.0.0.1:${port}`,
+  ], {
     detached: true,
     stdio: ["ignore", out, out],
   });
@@ -68,8 +78,8 @@ async function keptTunnel(): Promise<{ port: number; url: string }> {
       throw new Error("trycloudflare refused a new tunnel (429); wait for the limit to lift");
     }
     url ||= text.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/)?.[0] ?? "";
-    if (url && (await answers(url))) {
-      const kept = { pid: child.pid!, port, url };
+    if (url && (await ready(metrics))) {
+      const kept = { pid: child.pid!, port, metrics, url };
       writeFileSync(tunnelFile(), JSON.stringify(kept));
       return kept;
     }
