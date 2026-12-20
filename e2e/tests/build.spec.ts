@@ -21,6 +21,17 @@ test("after the interview a PR is opened with test and implementation commits an
   ]);
 });
 
+test("an implementer with nothing left to change hands over to the implementation review", async ({ page, service }) => {
+  const done = script({ implementer: [{ files: {}, summary: "The tests already pass." }] });
+  await send(service, issueOpened(1, "Add the feature", `@chaudiere-bot add the feature file${done}`));
+  await waitForState(page, service, 1, "waiting_on_user", "merge");
+
+  expect(commits(service, "main..chaudiere/1")).toEqual(["Add tests for #1"]);
+  await expect(issue(page, 1).locator("[data-step]")).toHaveText(["screener", "interviewer", "tester", "test_reviewer", "implementer", "implementation_reviewer"]);
+  const [pull] = await pulls(service);
+  await expect(botComments(page, pull.number).last()).toContainText("The change meets the goal.");
+});
+
 test.describe("in a bare repo", () => {
   test.use({ repoPaths: ["README.md"] });
 

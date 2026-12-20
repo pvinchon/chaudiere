@@ -240,7 +240,7 @@ impl Agents {
             };
             self.git(work, &["commit", "-q", "-m", &message]).await?;
         }
-        if self.git(work, &["rev-parse", "HEAD"]).await? == before {
+        if agent != IMPLEMENTER && self.git(work, &["rev-parse", "HEAD"]).await? == before {
             let problem = format!("the {agent} finished without changing anything");
             return self.blocked(context, &problem, &checkout.missing).await;
         }
