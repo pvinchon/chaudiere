@@ -32,14 +32,14 @@ test("Claude writes the tests and the change, reviewers approve each, the bot op
       "Add a hello script",
       `@${bot} Add an executable shell script \`hello.sh\` at the repo root that prints exactly \`Hello, Chaudiere!\`. Test it with a shell script under \`tests/\`. Nothing else is needed; please go ahead without questions.`,
     );
-    const issue = `${org}/${repo}#${issue.number}`;
+    const id = `${org}/${repo}#${issue.number}`;
     for (let answers = 0; answers < 3; answers++) {
-      const thread = await settled(page, service.url, issue, (state, stage) => state === "waiting_on_user", 20 * 60_000);
+      const thread = await settled(page, service.url, id, (state, stage) => state === "waiting_on_user", 20 * 60_000);
       if ((await thread.getAttribute("data-stage")) === "merge") break;
       await commentOn(repo, issue.number, "Yes, go ahead exactly as described.");
       await page.waitForTimeout(10_000);
     }
-    const thread = await settled(page, service.url, issue, (state, stage) => state === "waiting_on_user" && stage === "merge");
+    const thread = await settled(page, service.url, id, (state, stage) => state === "waiting_on_user" && stage === "merge");
     await expect(thread.locator("[data-pull]")).toBeVisible();
 
     const [pull] = await pulls(repo);
@@ -67,12 +67,12 @@ test("Claude writes the tests and the change, reviewers approve each, the bot op
       expect((await pullCommits(repo, pull.number)).length).toBeGreaterThan(before);
     }).toPass({ timeout: 20 * 60_000, intervals: [15_000] });
     await page.waitForTimeout(5_000);
-    await settled(page, service.url, issue, (state, stage) => state === "waiting_on_user" && stage === "merge", 20 * 60_000);
+    await settled(page, service.url, id, (state, stage) => state === "waiting_on_user" && stage === "merge", 20 * 60_000);
     expect(await pulls(repo)).toHaveLength(1);
     await page.goto(pull.html_url);
 
     await mergePull(repo, pull.number);
-    await settled(page, service.url, issue, (state) => state === "done");
+    await settled(page, service.url, id, (state) => state === "done");
     expect(await issueState(repo, issue.number)).toBe("closed");
     await page.goto(issue.html_url);
   } finally {
