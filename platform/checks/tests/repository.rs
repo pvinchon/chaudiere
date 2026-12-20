@@ -94,6 +94,26 @@ fn no_co_author_lines_in_commits() {
 }
 
 #[test]
+fn no_slices_in_git() {
+    let word = "slice";
+    let messages = git(&["log", "--format=%h %B%x00"]);
+    let commits: Vec<&str> = messages
+        .split('\0')
+        .filter(|message| message.to_lowercase().contains(word))
+        .map(|message| message.trim().split(' ').next().unwrap_or_default())
+        .collect();
+    let branches = git(&["branch", "--format=%(refname:short)"]);
+    let branches: Vec<&str> = branches
+        .lines()
+        .filter(|branch| branch.to_lowercase().contains(word))
+        .collect();
+    assert!(
+        commits.is_empty() && branches.is_empty(),
+        "Name the change, not the plan's slice. Commits: {commits:?}. Branches: {branches:?}"
+    );
+}
+
+#[test]
 fn comment_detection() {
     assert!(is_comment("a.rs", concat!("    /", "/ note")));
     assert!(is_comment("a.rs", concat!("let x = 1; /", "/ note")));
