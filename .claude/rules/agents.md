@@ -8,6 +8,8 @@ paths:
   - "e2e/support/fake-agent.mjs"
   - "e2e/support/tasks.ts"
   - "apps/service/src/workers.rs"
+  - "apps/service/src/admin.rs"
+  - "e2e/tests/admin.spec.ts"
   - "e2e/tests/workers.spec.ts"
 ---
 
@@ -17,7 +19,8 @@ paths:
 - A task has a state (the glossary's, in `TaskState`) and a stage: the agent it runs next. A writer's post on a task waiting on the user queues it again, except once its PR waits to be merged: then only a mention does, and it runs the interviewer to steer the work on the same PR. A mention on a done or cancelled task restarts it at the interview.
 - A post on the bot's PR belongs to its issue's task (found by the task's `pull`). Agents see the issue's and the PR's comments together, each marked with where it was written, and the interviewer answers on the thread where it was last asked.
 - The task is queued in the same transaction as the event that asked for it, so a redelivered webhook never queues it twice. Each instance runs a pool of `WORKERS` slots: it polls every `POLL_MS` (or sooner when kicked) and claims a queued task, or a running one whose lease has expired, with one conditional `UPDATE` that sets it running, leases it to the instance for `LEASE_SECONDS` and rotates its token. The heartbeat renews the leases of its running tasks and records the instance for the workers page. A step runs only on a task leased to this instance; after it, the next stage is claimed again. On SIGTERM an instance releases its tasks back to the queue so another picks them up at once; a killed instance's tasks wait for their leases to expire. Sessions in Postgres and the pushed branch are all another instance needs to resume.
-- Every step starts by screening what nobody has screened yet: the thread's body and comments are marked screened only once the screener passes them, and a change to their text unmarks them. Nothing unscreened reaches another agent. A flag posts the screener's general reason and blocks the task until an admin clears it on the threads page, which marks everything screened and posts a comment.
+- Every step starts by screening what nobody has screened yet: the thread's body and comments are marked screened only once the screener passes them, and a change to their text unmarks them. Nothing unscreened reaches another agent. A flag posts the screener's general reason and blocks the task until an admin unblocks it on the threads page, which marks everything screened and posts a comment.
+- Admins act on a task from the threads page: pause, kill (cancelled), retry (queued at the same stage, attempts reset) and unblock, each offered only in the states it applies to and each posting a comment on the task's thread. A worker whose task is paused, killed or leased to someone else aborts its step, killing the agent.
 - Agents answer with a JSON object that the runner acts on: the screener with `flagged` and `reason`, the interviewer with `action` (`ask` waits on the user, `start` moves to the tester) and `comment`.
 - An agent is a Claude Code compatible CLI (`AGENT_COMMAND`), run in a folder of its own with a cleared environment: `PATH`, `HOME`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` holding the task's token, and `GH_TOKEN` scoped to the one repo. No service secret ever reaches it.
 - The agent reaches Claude only through the proxy at `/proxy/anthropic`, which accepts a task's token while that task is running and swaps in the real credential: `CLAUDE_CODE_OAUTH_TOKEN` (a Claude subscription, used for live tests) when set, otherwise `ANTHROPIC_API_KEY`. The token changes at every step. Agents keep Claude Code's own system prompt and get theirs appended, which subscription requests need.

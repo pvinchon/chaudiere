@@ -1,13 +1,12 @@
 use database::{Comment, Event, Step, Task, TaskState, Thread, ThreadKind};
-use jiff::Timestamp;
 use topcoat::{
     Result,
-    context::{Cx, context},
-    router::{error::see_other, page, path_param_segment, route},
+    context::Cx,
+    router::page,
     view::{View, view},
 };
 
-use crate::agents::{self, Agents};
+use crate::agents;
 
 fn label(kind: ThreadKind) -> &'static str {
     match kind {
@@ -81,12 +80,12 @@ async fn threads(cx: &Cx) -> Result<impl View> {
                                             </a>
                                         }
                                     }
-                                    if task.state == TaskState::BlockedByScreener {
+                                    for action in crate::admin::actions(task.state) {
                                         <form
                                             method="post"
-                                            action=(format!("/tasks/{}/clear", task.id))
+                                            action=(format!("/tasks/{}/{action}", task.id))
                                         >
-                                            <button class="underline">"Clear"</button>
+                                            <button class="underline capitalize">(action)</button>
                                         </form>
                                     }
                                 </li>
@@ -173,35 +172,4 @@ async fn events(cx: &Cx) -> Result<impl View> {
             </ul>
         </main>
     })
-}
-
-#[route(POST "/tasks/{id}/clear")]
-async fn clear(cx: &Cx) -> Result<()> {
-    let id: i64 = path_param_segment(cx, "id")
-        .parse()
-        .map_err(|_| topcoat::router::error::not_found())?;
-    let agents = context::<Agents>(cx);
-    let mut db = agents.db.clone();
-    let task = Task::get_by_id(&mut db, id).await?;
-    if task.state == TaskState::BlockedByScreener {
-        agents::mark_screened(&agents.db, &task.thread_id, None)
-            .await
-            .map_err(topcoat::Error::from_anyhow)?;
-        Task::filter_by_id(id)
-            .update()
-            .state(TaskState::Queued)
-            .updated_at(Timestamp::now())
-            .exec(&mut db)
-            .await?;
-        let thread = Thread::get_by_id(&mut db, &task.thread_id).await?;
-        agents
-            .reply(
-                &thread,
-                "An admin reviewed this thread and cleared it, so I am carrying on.",
-            )
-            .await
-            .map_err(topcoat::Error::from_anyhow)?;
-        agents.kick(id).await;
-    }
-    Err(see_other("/threads").into())
 }

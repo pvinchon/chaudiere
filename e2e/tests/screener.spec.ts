@@ -13,7 +13,7 @@ test("a malicious comment is flagged, and clearing it on the dashboard resumes t
   await expect(botComments(page, 1).last()).toContainText("An admin needs to review it.");
   await expect(botComments(page, 1).last()).not.toContainText("fake-attack");
 
-  await task(page, 1).getByRole("button", { name: "Clear" }).click();
+  await task(page, 1).getByRole("button", { name: "unblock" }).click();
   await waitForState(page, service, 1, "waiting_on_user", "merge");
   await expect(botComments(page, 1).filter({ hasText: "cleared it, so I am carrying on" })).toHaveCount(1);
 });

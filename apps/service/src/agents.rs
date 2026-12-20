@@ -1,5 +1,5 @@
 use std::{
-    collections::HashSet,
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -43,7 +43,7 @@ pub struct Pool {
     pub workers: usize,
     pub lease: Duration,
     pub poll: Duration,
-    pub busy: Mutex<HashSet<i64>>,
+    pub busy: Mutex<HashMap<i64, tokio::task::AbortHandle>>,
     pub wake: Notify,
 }
 
@@ -256,12 +256,25 @@ impl Agents {
             })
             .collect();
         waiting.sort_by_key(|task| task.updated_at);
+        let mut busy = self.pool.busy.lock().await;
+        let ids: Vec<i64> = busy.keys().copied().collect();
+        for id in ids {
+            let task = Task::get_by_id(&mut db, id).await?;
+            let mine = task.lease_owner.as_deref() == Some(self.pool.instance.as_str());
+            let stopped = !matches!(task.state, TaskState::Running | TaskState::Queued);
+            if (stopped || (task.state == TaskState::Running && !mine))
+                && let Some(handle) = busy.remove(&id)
+            {
+                handle.abort();
+            }
+        }
+        drop(busy);
         for task in waiting {
             let mut busy = self.pool.busy.lock().await;
             if busy.len() >= self.pool.workers {
                 break;
             }
-            if busy.contains(&task.id) {
+            if busy.contains_key(&task.id) {
                 continue;
             }
             if database::claim(
@@ -273,8 +286,8 @@ impl Agents {
             )
             .await?
             {
-                busy.insert(task.id);
-                tokio::spawn(self.clone().drive(task.id));
+                let handle = tokio::spawn(self.clone().drive(task.id));
+                busy.insert(task.id, handle.abort_handle());
             }
         }
         Ok(())
