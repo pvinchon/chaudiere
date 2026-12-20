@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { putFiles } from "./app.ts";
 import { branchWithFile, commentOn, createRepo, deleteRepo, openPull, pullCommits, putOnBranch } from "./github.ts";
 import { repoName } from "./run.ts";
+import { app } from "./seed.ts";
 import { settled } from "./threads.ts";
 import { liveService } from "./tunnel.ts";
 
@@ -11,7 +12,7 @@ test("asked on a human's PR, Claude's commits go on top of theirs, and main is m
   const bot = process.env.GITHUB_APP_SLUG;
   const repo = repoName("theirs");
   await createRepo(repo);
-  await putFiles(repo, { "mise.toml": "[tools]\n", ".github/workflows/ci.yml": "name: CI\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: \"true\"\n" });
+  await putFiles(repo, app);
   const theirs = await branchWithFile(repo, "their-greeting", "greet.sh", '#!/bin/sh\necho "Hi"\n');
   const pull = await openPull(repo, "their-greeting", "Add a greeting script");
   const { service, stop } = await liveService({

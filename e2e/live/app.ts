@@ -33,9 +33,11 @@ export async function appToken() {
 export async function putFiles(repo: string, files: Record<string, string>) {
   const token = await appToken();
   for (const [path, content] of Object.entries(files)) {
-    await call(`/repos/${env("TEST_ORG")}/${repo}/contents/${path}`, token, {
+    const url = `/repos/${env("TEST_ORG")}/${repo}/contents/${path}`;
+    const sha = await call(url, token).then((file) => file.sha, () => undefined);
+    await call(url, token, {
       method: "PUT",
-      body: JSON.stringify({ message: `Add ${path}`, content: Buffer.from(content).toString("base64") }),
+      body: JSON.stringify({ message: `Add ${path}`, content: Buffer.from(content).toString("base64"), sha }),
     });
   }
 }

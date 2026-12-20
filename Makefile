@@ -7,7 +7,7 @@ MIGRATE  := cargo run -q -p database -- migration
 
 export DATABASE_URL := postgresql://$(DATABASE_USER):$(DATABASE_PASSWORD)@localhost:$(DATABASE_PORT)/$(DATABASE)
 
-.PHONY: dev check fmt build e2e e2e-deps live live-tunnel-stop test docker-up docker-down database database-migration
+.PHONY: dev check fmt build e2e e2e-deps live demo demo-reset live-tunnel-stop test docker-up docker-down database database-migration
 
 dev: docker-up database
 	cd $(SERVICE) && topcoat dev
@@ -32,6 +32,14 @@ e2e: docker-up build e2e-deps
 
 live: docker-up build e2e-deps
 	cd $(E2E) && MISE_ENV=live mise exec -- npx playwright test --project=live --workers=1 $(ARGS)
+
+demo: docker-up database build e2e-deps
+	cd $(E2E) && MISE_ENV=live mise exec -- node live/demo.ts
+
+demo-reset: docker-up
+	cd $(E2E) && MISE_ENV=live mise exec -- node live/demo.ts reset
+	$(COMPOSE) exec -T postgres sh -c 'dropdb --if-exists --force -U "$$POSTGRES_USER" $(DATABASE)'
+	$(MAKE) database
 
 live-tunnel-stop:
 	pkill -f "cloudflared tunnel --no-autoupdate --url http://127.0.0.1:" || true

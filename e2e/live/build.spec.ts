@@ -2,17 +2,9 @@ import { expect, test } from "@playwright/test";
 import { putFiles } from "./app.ts";
 import { botReplies, commentOn, createRepo, deleteRepo, issueState, mergePull, openIssue, pullCommits, pulls, statuses } from "./github.ts";
 import { repoName } from "./run.ts";
+import { app, backlog } from "./seed.ts";
 import { settled } from "./threads.ts";
 import { liveService } from "./tunnel.ts";
-
-const WORKFLOW = `name: CI
-on: workflow_dispatch
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - run: "true"
-`;
 
 test("Claude writes the tests and the change, reviewers approve each, the bot opens a PR with one status comment, steering on the PR adds commits to it, and merging it closes the issue", async ({ page }) => {
   test.setTimeout(25 * 60_000);
@@ -20,7 +12,7 @@ test("Claude writes the tests and the change, reviewers approve each, the bot op
   const bot = process.env.GITHUB_APP_SLUG;
   const repo = repoName("build");
   await createRepo(repo);
-  await putFiles(repo, { "mise.toml": "[tools]\n", ".github/workflows/ci.yml": WORKFLOW });
+  await putFiles(repo, app);
   const { service, stop } = await liveService({
     AGENT_COMMAND: "claude",
     ANTHROPIC_UPSTREAM: "https://api.anthropic.com",
@@ -29,8 +21,8 @@ test("Claude writes the tests and the change, reviewers approve each, the bot op
   try {
     const issue = await openIssue(
       repo,
-      "Add a hello script",
-      `@${bot} Add an executable shell script \`hello.sh\` at the repo root that prints exactly \`Hello, Chaudiere!\`. Test it with a shell script under \`tests/\`. Nothing else is needed; please go ahead without questions.`,
+      backlog.hello.title,
+      `@${bot} ${backlog.hello.body} Please go ahead without questions.`,
     );
     const id = `${org}/${repo}#${issue.number}`;
     for (let answers = 0; answers < 3; answers++) {
@@ -56,7 +48,7 @@ test("Claude writes the tests and the change, reviewers approve each, the bot op
     await page.locator(`[data-issue="${id}"] [data-timeline]`).click();
     await expect(page.locator('[data-event="tool"]').first()).toBeAttached();
     const timeline = await page.content();
-    expect(timeline).not.toMatch(/ghs_[A-Za-z0-9]{20,}/);
+    expect(timeline).not.toMatch(new RegExp(["gh", "s_[A-Za-z0-9]{20,}"].join("")));
     expect(timeline).not.toContain(process.env.CLAUDE_CODE_OAUTH_TOKEN ?? "no subscription token");
     await expect(async () => {
       const [onPull, ...more] = await statuses(repo, pull.number);

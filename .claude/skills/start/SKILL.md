@@ -42,6 +42,16 @@ mise exec -- make live
 
 `make live` needs these keys in the main checkout's `mise.local.toml`, under `[env]`: `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`, `TEST_ORG_TOKEN`, `ANTHROPIC_API_KEY`. `mise.live.toml` lists them, and `make live` fails straight away if one is missing. A new App comes from `node scripts/create-github-app.mjs <org> <name>`.
 
+## Demo
+
+To use Chaudiere like a GitHub user, on real GitHub and real Claude with seeded data:
+
+```sh
+mise exec -- make demo
+```
+
+It needs the same keys as `make live`. It creates a demo repo in the test org with a small app and four open issues, prints the repo and dashboard addresses, and runs until Ctrl-C. Mention the bot on an issue to start. The repo and the dev database stay between runs; `mise exec -- make demo-reset` starts over. It cannot run while `make live` does, since they share the App's webhook.
+
 ## Stop it
 
 ```sh

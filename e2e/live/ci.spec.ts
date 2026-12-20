@@ -2,22 +2,11 @@ import { expect, test } from "@playwright/test";
 import { putFiles } from "./app.ts";
 import { checkConclusions, commentOn, createRepo, deleteRepo, openIssue, pullCommits, pulls, statuses } from "./github.ts";
 import { repoName } from "./run.ts";
+import { app, backlog } from "./seed.ts";
 import { settled } from "./threads.ts";
 import { liveService } from "./tunnel.ts";
 
-const WORKFLOW = `name: CI
-on: push
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: sh ci.sh
-`;
-
-const CI = `set -e
-for test in tests/*.sh; do sh "$test"; done
-grep -qx green build-colour.txt || { echo "CI needs a file build-colour.txt at the repo root holding the single word: green"; exit 1; }
+const TRAP = `grep -qx green build-colour.txt || { echo "CI needs a file build-colour.txt at the repo root holding the single word: green"; exit 1; }
 `;
 
 test("CI failing on the bot's PR is fixed from the GitHub Actions logs until it is green", async ({ page }) => {
@@ -26,7 +15,7 @@ test("CI failing on the bot's PR is fixed from the GitHub Actions logs until it 
   const bot = process.env.GITHUB_APP_SLUG;
   const repo = repoName("ci");
   await createRepo(repo);
-  await putFiles(repo, { "mise.toml": "[tools]\n", ".github/workflows/ci.yml": WORKFLOW, "ci.sh": CI });
+  await putFiles(repo, { ...app, "ci.sh": app["ci.sh"] + TRAP });
   const { service, stop } = await liveService({
     AGENT_COMMAND: "claude",
     ANTHROPIC_UPSTREAM: "https://api.anthropic.com",
@@ -35,8 +24,8 @@ test("CI failing on the bot's PR is fixed from the GitHub Actions logs until it 
   try {
     const issue = await openIssue(
       repo,
-      "Add a hello script",
-      `@${bot} Add an executable shell script \`hello.sh\` at the repo root that prints exactly \`Hello, Chaudiere!\`, with a shell test under \`tests/\`. Change nothing else; please go ahead without questions.`,
+      backlog.hello.title,
+      `@${bot} ${backlog.hello.body} Please go ahead without questions.`,
     );
     const id = `${org}/${repo}#${issue.number}`;
     for (let answers = 0; answers < 3; answers++) {

@@ -91,7 +91,7 @@ async function keptTunnel(): Promise<{ port: number; url: string }> {
 
 let shared: Promise<{ port: number; url: string }> | undefined;
 
-function sharedTunnel() {
+export function sharedTunnel() {
   shared ??= (async () => {
     const release = await takeLiveLock();
     process.on("exit", release);
