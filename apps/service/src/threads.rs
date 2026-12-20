@@ -1,12 +1,38 @@
-use database::{Comment, Event, Step, Task, TaskState, Thread, ThreadKind};
+use database::{Comment, Event, StateChange, Step, Task, TaskState, Thread, ThreadKind};
+use serde::Deserialize;
 use topcoat::{
     Result,
     context::Cx,
-    router::page,
+    router::{page, parse_query_params},
     view::{View, view},
 };
 
 use crate::agents;
+
+const FILTERS: [&str; 9] = [
+    "all",
+    "active",
+    "waiting_on_user",
+    "blocked",
+    "blocked_by_screener",
+    "crashed",
+    "out_of_tokens",
+    "cancelled",
+    "done",
+];
+
+#[derive(Deserialize)]
+struct Query {
+    filter: Option<String>,
+}
+
+fn shown(task: &Task, filter: &str) -> bool {
+    match filter {
+        "all" => true,
+        "active" => matches!(task.state, TaskState::Queued | TaskState::Running),
+        name => task.state.name() == name,
+    }
+}
 
 fn label(kind: ThreadKind) -> &'static str {
     match kind {
@@ -18,21 +44,54 @@ fn label(kind: ThreadKind) -> &'static str {
 #[page("/threads")]
 async fn threads(cx: &Cx) -> Result<impl View> {
     let mut db = crate::db(cx);
-    let mut threads = Thread::all().exec(&mut db).await?;
-    threads.sort_by_key(|thread| std::cmp::Reverse(thread.updated_at));
+    let filter = parse_query_params::<Query>(cx)
+        .ok()
+        .and_then(|query| query.filter)
+        .filter(|filter| FILTERS.contains(&filter.as_str()))
+        .unwrap_or_else(|| "all".to_owned());
+    let mut all = Thread::all().exec(&mut db).await?;
+    all.sort_by_key(|thread| std::cmp::Reverse(thread.updated_at));
     let mut comments = Comment::all().exec(&mut db).await?;
     comments.sort_by_key(|comment| comment.created_at);
     let tasks = Task::all().exec(&mut db).await?;
+    let visible: std::collections::HashSet<String> = all
+        .iter()
+        .filter(|thread| {
+            filter == "all"
+                || tasks
+                    .iter()
+                    .any(|task| task.thread_id == thread.id && shown(task, &filter))
+        })
+        .map(|thread| thread.id.clone())
+        .collect();
+    let mut changes = StateChange::all().exec(&mut db).await?;
+    changes.sort_by_key(|change| change.id);
     let mut steps = Step::all().exec(&mut db).await?;
     steps.sort_by_key(|step| step.id);
     Ok(view! {
         <main class="mx-auto max-w-4xl px-6 py-10">
             <h1 class="text-2xl font-semibold">"Threads"</h1>
-            if threads.is_empty() {
+            <nav class="mt-4 flex flex-wrap gap-3 text-sm">
+                for name in FILTERS {
+                    <a
+                        data-filter=(name)
+                        aria-current=(if name == filter { "page" } else { "false" })
+                        class=(if name == filter {
+                            "font-medium"
+                        } else {
+                            "text-stone-500 underline"
+                        })
+                        href=(format!("/threads?filter={name}"))
+                    >
+                        (name.replace('_', " "))
+                    </a>
+                }
+            </nav>
+            if visible.is_empty() {
                 <p class="mt-4 text-stone-600">"No issue or pull request seen yet."</p>
             }
             <ul class="mt-6 space-y-6">
-                for thread in &threads {
+                for thread in all.iter().filter(|thread| visible.contains(&thread.id)) {
                     <li data-thread=(&thread.id)>
                         <div class="flex items-baseline gap-3">
                             <span class="text-xs uppercase text-stone-500">
@@ -66,7 +125,7 @@ async fn threads(cx: &Cx) -> Result<impl View> {
                                     <span>(task.state.label())</span>
                                     <span class="text-stone-500">(&task.stage)</span>
                                     if let Some(pull) = task.pull {
-                                        if let Some(pull) = threads
+                                        if let Some(pull) = all
                                             .iter()
                                             .find(
                                                 |other| other.repo == thread.repo && other.number == pull,
@@ -94,6 +153,31 @@ async fn threads(cx: &Cx) -> Result<impl View> {
                         for task in tasks
                             .iter()
                             .filter(|task| task.thread_id == thread.id) {
+                            <ol
+                                class="mt-1 flex flex-wrap gap-1 text-xs text-stone-500"
+                            >
+                                for (at, change) in changes
+                                    .iter()
+                                    .filter(|change| change.task_id == task.id)
+                                    .enumerate()
+                                    .filter(
+                                        |(at, change)| {
+                                            *at == 0
+                                                || !matches!(
+                                                    change.state,
+                                                    TaskState::Queued | TaskState::Running,
+                                                )
+                                        },
+                                    ) {
+                                    <li data-history=(change.state.name()) data-at=(at)>
+                                        (format!(
+                                            "{} at {}",
+                                            change.state.label(),
+                                            change.at.strftime("%H:%M:%S"),
+                                        ))
+                                    </li>
+                                }
+                            </ol>
                             <ol
                                 class="mt-1 flex flex-wrap gap-1 text-xs text-stone-500"
                             >

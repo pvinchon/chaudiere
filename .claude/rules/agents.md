@@ -11,6 +11,7 @@ paths:
   - "apps/service/src/admin.rs"
   - "e2e/tests/admin.spec.ts"
   - "e2e/tests/failures.spec.ts"
+  - "e2e/tests/filters.spec.ts"
   - "e2e/tests/workers.spec.ts"
 ---
 
@@ -28,5 +29,6 @@ paths:
 - Each agent's prompt is `prompts/<agent>.md`, with its model in the frontmatter, so prompt and model change together.
 - One session per thread and agent, stored in Postgres after each run and resumed with only the messages that arrived since. The screener never resumes: it judges each batch fresh.
 - Every agent run is a step, recorded with its outcome. A run that fails crashes the task, with the error as the task's tooltip, and posts the (truncated) error on the thread. A Claude usage-limit or credit error instead marks the task out of tokens, after saving the session, so a retry carries on in it.
+- The threads page keeps every thread, with quick filters (`?filter=`): all, active (queued or running), and one per state of the brief's list. Each task shows its state history from `state_changes`, without the queued and running churn between steps.
 - Closing the issue or PR (without merging) cancels its task with the reason as its error; the worker drops it on its next tick. Nothing is deleted.
 - Tier 2 runs the same code with `e2e/support/fake-agent.mjs` as the CLI and a local stand-in for the Anthropic API. Tests script it from the issue body with a fenced `fake-agent` JSON block (answers per agent and turn); the fake screener flags any message containing `fake-attack`.
