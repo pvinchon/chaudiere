@@ -32,6 +32,11 @@ pub struct Task {
 
     pub part: i64,
 
+    #[index]
+    pub lease_owner: Option<String>,
+
+    pub lease_until: Option<Timestamp>,
+
     pub created_at: Timestamp,
 
     pub updated_at: Timestamp,

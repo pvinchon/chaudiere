@@ -2,14 +2,15 @@ use std::{
     collections::HashSet,
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 
 use anyhow::{Context, bail};
 use codehost::{CodeHost, Repo};
-use database::{Comment, Db, Session, Step, Task, TaskState, Thread};
+use database::{Comment, Db, Instance, Session, Step, Task, TaskState, Thread};
 use jiff::Timestamp;
 use serde::{Deserialize, de::DeserializeOwned};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
 
 mod build;
 
@@ -33,8 +34,37 @@ pub struct Agents {
     pub proxy_url: String,
     pub prompts: PathBuf,
     pub data: PathBuf,
-    pub running: Arc<Mutex<HashSet<i64>>>,
+    pub pool: Arc<Pool>,
     pub retry_cap: i64,
+}
+
+pub struct Pool {
+    pub instance: String,
+    pub workers: usize,
+    pub lease: Duration,
+    pub poll: Duration,
+    pub busy: Mutex<HashSet<i64>>,
+    pub wake: Notify,
+}
+
+impl Pool {
+    pub fn from_env() -> Self {
+        let number = |name: &str, default: u64| {
+            std::env::var(name)
+                .ok()
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(default)
+        };
+        let host = std::env::var("HOSTNAME").unwrap_or_else(|_| "local".to_owned());
+        Pool {
+            instance: format!("{host}-{}", &token()[..8]),
+            workers: number("WORKERS", 2) as usize,
+            lease: Duration::from_secs(number("LEASE_SECONDS", 60)),
+            poll: Duration::from_millis(number("POLL_MS", 1000)),
+            busy: Mutex::default(),
+            wake: Notify::new(),
+        }
+    }
 }
 
 struct Prompt {
@@ -186,11 +216,68 @@ impl Agents {
         format!("{}[bot]", self.bot)
     }
 
-    pub async fn kick(&self, task: i64) {
-        if !self.running.lock().await.insert(task) {
-            return;
+    pub async fn kick(&self, _task: i64) {
+        self.pool.wake.notify_one();
+    }
+
+    fn lease_until(&self) -> Timestamp {
+        Timestamp::now() + self.pool.lease
+    }
+
+    pub async fn work(self) {
+        loop {
+            if let Err(error) = self.tick().await {
+                eprintln!("worker loop: {error:#}");
+            }
+            tokio::select! {
+                _ = self.pool.wake.notified() => {}
+                _ = tokio::time::sleep(self.pool.poll) => {}
+            }
         }
-        tokio::spawn(self.clone().drive(task));
+    }
+
+    async fn tick(&self) -> anyhow::Result<()> {
+        let mut db = self.db.clone();
+        Instance::upsert_by_id(self.pool.instance.clone())
+            .workers(self.pool.workers as i64)
+            .seen_at(Timestamp::now())
+            .exec(&mut db)
+            .await?;
+        database::renew(&self.db, &self.pool.instance, self.lease_until()).await?;
+        let now = Timestamp::now();
+        let mut waiting: Vec<Task> = Task::all()
+            .exec(&mut db)
+            .await?
+            .into_iter()
+            .filter(|task| {
+                task.state == TaskState::Queued
+                    || (task.state == TaskState::Running
+                        && task.lease_until.is_none_or(|until| until < now))
+            })
+            .collect();
+        waiting.sort_by_key(|task| task.updated_at);
+        for task in waiting {
+            let mut busy = self.pool.busy.lock().await;
+            if busy.len() >= self.pool.workers {
+                break;
+            }
+            if busy.contains(&task.id) {
+                continue;
+            }
+            if database::claim(
+                &self.db,
+                task.id,
+                &self.pool.instance,
+                self.lease_until(),
+                &token(),
+            )
+            .await?
+            {
+                busy.insert(task.id);
+                tokio::spawn(self.clone().drive(task.id));
+            }
+        }
+        Ok(())
     }
 
     async fn drive(self, task: i64) {
@@ -202,15 +289,27 @@ impl Agents {
                     false
                 }
             };
-            let mut running = self.running.lock().await;
-            let mut db = self.db.clone();
-            let queued = Task::get_by_id(&mut db, task)
+            let claimed = progressed
+                && database::claim(
+                    &self.db,
+                    task,
+                    &self.pool.instance,
+                    self.lease_until(),
+                    &token(),
+                )
                 .await
-                .is_ok_and(|task| task.state == TaskState::Queued);
-            if !progressed || !queued {
-                running.remove(&task);
+                .unwrap_or(false);
+            if !claimed {
+                self.pool.busy.lock().await.remove(&task);
+                self.pool.wake.notify_one();
                 return;
             }
+        }
+    }
+
+    pub async fn shut_down(&self) {
+        if let Err(error) = database::release(&self.db, &self.pool.instance).await {
+            eprintln!("releasing leases: {error:#}");
         }
     }
 
@@ -260,7 +359,8 @@ impl Agents {
     async fn step(&self, task_id: i64) -> anyhow::Result<bool> {
         let mut db = self.db.clone();
         let task = Task::get_by_id(&mut db, task_id).await?;
-        if task.state != TaskState::Queued
+        if task.state != TaskState::Running
+            || task.lease_owner.as_deref() != Some(&self.pool.instance)
             || !matches!(
                 task.stage.as_str(),
                 INTERVIEWER
@@ -275,14 +375,7 @@ impl Agents {
         {
             return Ok(false);
         }
-        Task::filter_by_id(task_id)
-            .update()
-            .state(TaskState::Running)
-            .token(token())
-            .updated_at(Timestamp::now())
-            .exec(&mut db)
-            .await?;
-        let mut task = Task::get_by_id(&mut db, task_id).await?;
+        let mut task = task;
         let thread = Thread::get_by_id(&mut db, &task.thread_id).await?;
         if thread.kind == database::ThreadKind::PullRequest && task.pull.is_none() {
             let head = self
@@ -540,7 +633,7 @@ impl Agents {
         ) {
             command.args(["--permission-mode", "bypassPermissions"]);
         }
-        let output = command.output().await?;
+        let output = command.kill_on_drop(true).output().await?;
         if !output.status.success() {
             bail!(
                 "the agent exited with {}: {}",

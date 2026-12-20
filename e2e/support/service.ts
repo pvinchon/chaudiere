@@ -16,6 +16,7 @@ export type Service = {
   proxyUrl: string;
   upstream: IncomingHttpHeaders[];
   data: string;
+  kill: (signal: NodeJS.Signals) => Promise<void>;
   database: string;
   stop: () => Promise<void>;
 };
@@ -74,13 +75,17 @@ async function waitForHealth(url: string, exited: () => boolean) {
 export async function startService({
   database = uniqueDatabase(),
   env: extra = {},
-}: { database?: string; env?: Record<string, string> } = {}): Promise<Service> {
-  postgres("createdb", database);
+  join: other,
+}: { database?: string; env?: Record<string, string>; join?: Service } = {}): Promise<Service> {
+  if (other) database = other.database;
   const databaseUrl = `postgresql://${env("DATABASE_USER")}:${env("DATABASE_PASSWORD")}@localhost:${env("DATABASE_PORT")}/${database}`;
-  execFileSync(resolve(root, "target/debug/database"), ["migration", "apply"], {
-    env: { ...process.env, DATABASE_URL: databaseUrl },
-    stdio: "pipe",
-  });
+  if (!other) {
+    postgres("createdb", database);
+    execFileSync(resolve(root, "target/debug/database"), ["migration", "apply"], {
+      env: { ...process.env, DATABASE_URL: databaseUrl },
+      stdio: "pipe",
+    });
+  }
   const port = await freePort();
   const webhookPort = extra.WEBHOOK_PORT ? Number(extra.WEBHOOK_PORT) : await freePort();
   const url = `http://127.0.0.1:${port}`;
@@ -98,6 +103,7 @@ export async function startService({
       ANTHROPIC_API_KEY: ANTHROPIC_KEY,
       CLAUDE_CODE_OAUTH_TOKEN: "",
       DATA_DIR: data,
+      FAKE_REMOTES: other ? join(other.data, "fake-remotes") : join(data, "fake-remotes"),
       DATABASE_URL: databaseUrl,
       RUST_LOG: "warn",
       ...extra,
@@ -106,12 +112,15 @@ export async function startService({
   });
   let exited = false;
   child.on("exit", () => (exited = true));
-  const stop = async () => {
+  const kill = async (signal: NodeJS.Signals) => {
     if (!exited) {
-      child.kill("SIGTERM");
+      child.kill(signal);
       await once(child, "exit");
     }
-    postgres("dropdb", "--force", database);
+  };
+  const stop = async () => {
+    await kill("SIGTERM");
+    if (!other) postgres("dropdb", "--force", database);
     anthropic.close();
     rmSync(data, { recursive: true, force: true });
   };
@@ -129,6 +138,7 @@ export async function startService({
     upstream: anthropic.requests,
     data,
     database,
+    kill,
     stop,
   };
 }

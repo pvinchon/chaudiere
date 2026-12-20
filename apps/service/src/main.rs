@@ -6,6 +6,7 @@ mod proxy;
 mod repos;
 mod threads;
 mod webhooks;
+mod workers;
 
 use std::path::PathBuf;
 
@@ -37,7 +38,9 @@ async fn main() {
     let (code_host, fake) = match required("CODE_HOST").as_str() {
         "github" => (CodeHost::GitHub(github()), None),
         "fake" => {
-            let fake = Fake::new(data.join("fake-remotes"));
+            let remotes = std::env::var("FAKE_REMOTES")
+                .map_or_else(|_| data.join("fake-remotes"), PathBuf::from);
+            let fake = Fake::new(remotes);
             (CodeHost::Fake(fake.clone()), Some(fake))
         }
         other => panic!("CODE_HOST must be github or fake, not {other}"),
@@ -54,7 +57,7 @@ async fn main() {
             PathBuf::from,
         ),
         data,
-        running: Default::default(),
+        pool: std::sync::Arc::new(agents::Pool::from_env()),
         retry_cap: std::env::var("RETRY_CAP")
             .ok()
             .and_then(|cap| cap.parse().ok())
@@ -75,12 +78,20 @@ async fn main() {
         .with(db)
         .with(code_host)
         .with(upstream)
-        .with(agents);
+        .with(agents.clone());
     let router = match fake {
         Some(fake) => router.with(fake),
         None => router,
     };
-    topcoat::start(router.build()).await.unwrap();
+    tokio::spawn(agents.clone().work());
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .expect("cannot listen for SIGTERM");
+    tokio::select! {
+        served = topcoat::start(router.build()) => served.unwrap(),
+        _ = terminate.recv() => {}
+        _ = tokio::signal::ctrl_c() => {}
+    }
+    agents.shut_down().await;
 }
 
 fn github() -> GitHub {

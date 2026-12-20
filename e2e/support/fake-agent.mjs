@@ -91,6 +91,12 @@ function build(role, files) {
   return { done: true, summary: scripted.summary ?? `The fake ${role} wrote ${Object.keys(scripted.files ?? files).join(", ")}.` };
 }
 
+const slow = script.slow?.[agent];
+if (slow && process.env.ANTHROPIC_BASE_URL?.includes(`:${slow.port}/`)) {
+  await new Promise((resolve) => setTimeout(resolve, slow.ms));
+}
+if (script.delay) await new Promise((resolve) => setTimeout(resolve, script.delay));
+
 const answer = answers[agent]?.();
 if (!answer) {
   console.error(`the fake agent has no script for ${agent}`);
