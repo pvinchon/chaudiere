@@ -11,7 +11,7 @@ use topcoat::{
 };
 
 use crate::{
-    agents::{self, Agents},
+    agents::Agents,
     inbox::{self, Receipt},
 };
 
@@ -41,13 +41,14 @@ async fn github(cx: &Cx, body: Bytes) -> Result<&'static str> {
     let change =
         github_webhook::parse(event, &body).map_err(|error| bad_request(error.to_string()))?;
     let agents = context::<Agents>(cx);
-    let wants_work = inbox::wants_work(agents, change.as_ref())
+    let incoming = inbox::incoming(agents, change.as_ref())
         .await
         .map_err(topcoat::Error::from_anyhow)?;
-    match inbox::receive(&agents.db, wants_work, delivery, event, change).await? {
-        Receipt::Stored { task } => {
-            if let Some(task) = task {
-                tokio::spawn(agents::run(agents.clone(), task));
+    let bot = agents.bot_login();
+    match inbox::receive(&agents.db, &bot, incoming, delivery, event, change).await? {
+        Receipt::Stored { kick } => {
+            if let Some(task) = kick {
+                agents.kick(task).await;
             }
             Ok("stored")
         }

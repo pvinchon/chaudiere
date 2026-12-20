@@ -1,10 +1,19 @@
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use anyhow::{Context, bail};
 use codehost::{CodeHost, Repo};
-use database::{Comment, Db, Session, Task, TaskState, Thread};
+use database::{Comment, Db, Session, Step, Task, TaskState, Thread};
 use jiff::Timestamp;
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
+use tokio::sync::Mutex;
+
+pub const SCREENER: &str = "screener";
+pub const INTERVIEWER: &str = "interviewer";
+pub const TESTER: &str = "tester";
 
 #[derive(Clone)]
 pub struct Agents {
@@ -15,15 +24,8 @@ pub struct Agents {
     pub proxy_url: String,
     pub prompts: PathBuf,
     pub data: PathBuf,
+    pub running: Arc<Mutex<HashSet<i64>>>,
 }
-
-impl Agents {
-    pub fn bot_login(&self) -> String {
-        format!("{}[bot]", self.bot)
-    }
-}
-
-pub const RESPONDER: &str = "interviewer";
 
 struct Prompt {
     model: String,
@@ -61,6 +63,33 @@ struct Output {
     is_error: bool,
 }
 
+#[derive(Deserialize)]
+struct Screening {
+    flagged: bool,
+    #[serde(default)]
+    reason: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum InterviewAction {
+    Ask,
+    Start,
+}
+
+#[derive(Deserialize)]
+struct Interview {
+    action: InterviewAction,
+    comment: String,
+}
+
+fn parse<T: DeserializeOwned>(result: &str) -> anyhow::Result<T> {
+    let start = result.find('{').context("the agent gave no JSON")?;
+    let end = result.rfind('}').context("the agent gave no JSON")?;
+    serde_json::from_str(&result[start..=end])
+        .with_context(|| format!("the agent's answer was not what was asked for: {result}"))
+}
+
 fn find(dir: &Path, name: &str) -> Option<PathBuf> {
     for entry in std::fs::read_dir(dir).ok()?.flatten() {
         let path = entry.path();
@@ -75,126 +104,372 @@ fn find(dir: &Path, name: &str) -> Option<PathBuf> {
     None
 }
 
-fn conversation(thread: &Thread, comments: &[Comment]) -> String {
-    let mut text = format!(
-        "You are working on {} ({}), titled \"{}\".\n\n{} wrote:\n{}\n",
-        thread.id, thread.url, thread.title, thread.author, thread.body
-    );
-    for comment in comments {
-        text.push_str(&format!("\n{} wrote:\n{}\n", comment.author, comment.body));
-    }
-    text.push_str("\nReply to the latest message that mentions you.");
-    text
+struct Work<'a> {
+    task: &'a Task,
+    thread: &'a Thread,
+    comments: &'a [Comment],
+    repo: Repo,
 }
 
-pub async fn run(agents: Agents, task_id: i64) {
-    if let Err(error) = attempt(&agents, task_id).await {
-        let mut db = agents.db.clone();
-        let _ = Task::filter_by_id(task_id)
+impl Work<'_> {
+    fn heading(&self) -> String {
+        format!(
+            "{} {} ({}), titled \"{}\".",
+            if self.thread.kind == database::ThreadKind::Issue {
+                "Issue"
+            } else {
+                "Pull request"
+            },
+            self.thread.id,
+            self.thread.url,
+            self.thread.title
+        )
+    }
+
+    fn opening(&self) -> String {
+        format!(
+            "{} opened it with:\n{}",
+            self.thread.author, self.thread.body
+        )
+    }
+}
+
+fn written(bot: &str, comment: &Comment) -> String {
+    let you = if comment.author == bot { " (you)" } else { "" };
+    format!("{}{you} wrote:\n{}", comment.author, comment.body)
+}
+
+impl Agents {
+    pub fn bot_login(&self) -> String {
+        format!("{}[bot]", self.bot)
+    }
+
+    pub async fn kick(&self, task: i64) {
+        if !self.running.lock().await.insert(task) {
+            return;
+        }
+        tokio::spawn(self.clone().drive(task));
+    }
+
+    async fn drive(self, task: i64) {
+        loop {
+            let progressed = match self.step(task).await {
+                Ok(progressed) => progressed,
+                Err(error) => {
+                    self.crash(task, error).await;
+                    false
+                }
+            };
+            let mut running = self.running.lock().await;
+            let mut db = self.db.clone();
+            let queued = Task::get_by_id(&mut db, task)
+                .await
+                .is_ok_and(|task| task.state == TaskState::Queued);
+            if !progressed || !queued {
+                running.remove(&task);
+                return;
+            }
+        }
+    }
+
+    async fn crash(&self, task: i64, error: anyhow::Error) {
+        let mut db = self.db.clone();
+        let _ = Task::filter_by_id(task)
             .update()
             .state(TaskState::Crashed)
             .error(Some(format!("{error:#}")))
-            .finished_at(Some(Timestamp::now()))
+            .updated_at(Timestamp::now())
             .exec(&mut db)
             .await;
     }
+
+    async fn set(&self, task: i64, state: TaskState, stage: Option<&str>) -> anyhow::Result<()> {
+        let mut db = self.db.clone();
+        let mut update = Task::filter_by_id(task)
+            .update()
+            .state(state)
+            .updated_at(Timestamp::now());
+        if let Some(stage) = stage {
+            update = update.stage(stage);
+        }
+        update.exec(&mut db).await?;
+        Ok(())
+    }
+
+    pub async fn reply(&self, thread: &Thread, body: &str) -> anyhow::Result<()> {
+        let repo = repo_of(thread)?;
+        let posted = self
+            .code_host
+            .comment(&repo, thread.number as u64, body)
+            .await?;
+        let mut db = self.db.clone();
+        Comment::upsert_by_id(posted.id)
+            .thread_id(thread.id.clone())
+            .author(self.bot_login())
+            .body(body.to_owned())
+            .url(posted.url)
+            .screened(true)
+            .created_at(Timestamp::now())
+            .exec(&mut db)
+            .await?;
+        Ok(())
+    }
+
+    async fn step(&self, task_id: i64) -> anyhow::Result<bool> {
+        let mut db = self.db.clone();
+        let task = Task::get_by_id(&mut db, task_id).await?;
+        if task.state != TaskState::Queued || !matches!(task.stage.as_str(), INTERVIEWER) {
+            return Ok(false);
+        }
+        Task::filter_by_id(task_id)
+            .update()
+            .state(TaskState::Running)
+            .token(token())
+            .updated_at(Timestamp::now())
+            .exec(&mut db)
+            .await?;
+        let task = Task::get_by_id(&mut db, task_id).await?;
+        let thread = Thread::get_by_id(&mut db, &task.thread_id).await?;
+        let mut comments = Comment::filter_by_thread_id(thread.id.clone())
+            .exec(&mut db)
+            .await?;
+        comments.sort_by_key(|comment| comment.created_at);
+        let context = Work {
+            task: &task,
+            thread: &thread,
+            comments: &comments,
+            repo: repo_of(&thread)?,
+        };
+
+        if !self.screen(&context).await? {
+            return Ok(false);
+        }
+
+        match task.stage.as_str() {
+            INTERVIEWER => {
+                let interview: Interview = self.converse(&context, INTERVIEWER).await?;
+                self.reply(&thread, &interview.comment).await?;
+                match interview.action {
+                    InterviewAction::Ask => {
+                        self.set(task_id, TaskState::WaitingOnUser, None).await?
+                    }
+                    InterviewAction::Start => {
+                        self.set(task_id, TaskState::Queued, Some(TESTER)).await?
+                    }
+                }
+            }
+            _ => unreachable!(),
+        }
+        Ok(true)
+    }
+
+    async fn screen(&self, context: &Work<'_>) -> anyhow::Result<bool> {
+        let bot = self.bot_login();
+        let mut unscreened = Vec::new();
+        if !context.thread.screened {
+            unscreened.push(context.opening());
+        }
+        unscreened.extend(
+            context
+                .comments
+                .iter()
+                .filter(|comment| !comment.screened && comment.author != bot)
+                .map(|comment| written(&bot, comment)),
+        );
+        if unscreened.is_empty() {
+            return Ok(true);
+        }
+        let message = format!(
+            "Agent: {SCREENER}\n\n{}\n\nMessages to screen:\n\n{}",
+            context.heading(),
+            unscreened.join("\n\n---\n\n")
+        );
+        let (screening, _): (Screening, _) = self.invoke(context, SCREENER, &message, None).await?;
+        if screening.flagged {
+            self.reply(context.thread, &screening.reason).await?;
+            self.set(context.task.id, TaskState::BlockedByScreener, None)
+                .await?;
+            return Ok(false);
+        }
+        let ids: Vec<String> = context
+            .comments
+            .iter()
+            .filter(|comment| !comment.screened)
+            .map(|comment| comment.id.clone())
+            .collect();
+        mark_screened(&self.db, &context.thread.id, Some(&ids)).await?;
+        Ok(true)
+    }
+
+    async fn converse<T: DeserializeOwned>(
+        &self,
+        context: &Work<'_>,
+        agent: &str,
+    ) -> anyhow::Result<T> {
+        let mut db = self.db.clone();
+        let key = format!("{}:{agent}", context.thread.id);
+        let previous = Session::filter_by_id(key.clone())
+            .first()
+            .exec(&mut db)
+            .await?;
+        let bot = self.bot_login();
+        let body = match &previous {
+            Some(session) => {
+                let new: Vec<String> = context
+                    .comments
+                    .iter()
+                    .filter(|comment| comment.created_at > session.updated_at)
+                    .map(|comment| written(&bot, comment))
+                    .collect();
+                format!("New messages since your last turn:\n\n{}", new.join("\n\n"))
+            }
+            None => {
+                let mut parts = vec![context.heading(), context.opening()];
+                parts.extend(
+                    context
+                        .comments
+                        .iter()
+                        .map(|comment| written(&bot, comment)),
+                );
+                parts.join("\n\n")
+            }
+        };
+        let message = format!("Agent: {agent}\n\n{body}");
+        let (answer, _) = self
+            .invoke(context, agent, &message, Some((key, previous)))
+            .await?;
+        Ok(answer)
+    }
+
+    async fn invoke<T: DeserializeOwned>(
+        &self,
+        context: &Work<'_>,
+        agent: &str,
+        message: &str,
+        session: Option<(String, Option<Session>)>,
+    ) -> anyhow::Result<(T, String)> {
+        let mut db = self.db.clone();
+        let step = Step::create()
+            .task_id(context.task.id)
+            .agent(agent)
+            .started_at(Timestamp::now())
+            .exec(&mut db)
+            .await?;
+        let outcome = self.run_cli(context, agent, message, session).await;
+        let (label, result) = match outcome {
+            Ok(result) => ("ok".to_owned(), Ok(result)),
+            Err(error) => (format!("failed: {error:#}"), Err(error)),
+        };
+        Step::filter_by_id(step.id)
+            .update()
+            .outcome(Some(label))
+            .finished_at(Some(Timestamp::now()))
+            .exec(&mut db)
+            .await?;
+        let result = result?;
+        Ok((parse(&result)?, result))
+    }
+
+    async fn run_cli(
+        &self,
+        context: &Work<'_>,
+        agent: &str,
+        message: &str,
+        session: Option<(String, Option<Session>)>,
+    ) -> anyhow::Result<String> {
+        let prompt = prompt(&self.prompts, agent)?;
+        let repo_token = self.code_host.repo_token(&context.repo).await?;
+        let place = self.data.join(
+            context
+                .thread
+                .id
+                .replace(|c: char| !c.is_ascii_alphanumeric(), "-"),
+        );
+        let home = place.join("home");
+        let work = place.join("work");
+        std::fs::create_dir_all(&home)?;
+        std::fs::create_dir_all(&work)?;
+        let previous = session.as_ref().and_then(|(_, previous)| previous.as_ref());
+        if let Some(previous) = previous {
+            let path = home.join(&previous.path);
+            std::fs::create_dir_all(path.parent().context("session path has no folder")?)?;
+            std::fs::write(path, &previous.transcript)?;
+        }
+
+        let mut command = tokio::process::Command::new(&self.command);
+        command
+            .current_dir(&work)
+            .env_clear()
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("HOME", &home)
+            .env("ANTHROPIC_BASE_URL", &self.proxy_url)
+            .env("ANTHROPIC_API_KEY", &context.task.token)
+            .env("GH_TOKEN", &repo_token)
+            .args(["-p", message])
+            .args(["--output-format", "json"])
+            .args(["--model", &prompt.model])
+            .args(["--append-system-prompt", &prompt.body]);
+        if let Some(previous) = previous {
+            command.args(["--resume", &previous.session_id]);
+        }
+        let output = command.output().await?;
+        if !output.status.success() {
+            bail!(
+                "the agent exited with {}: {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        let output: Output = serde_json::from_slice(&output.stdout).context("agent output")?;
+        if output.is_error {
+            bail!("the agent failed: {}", output.result);
+        }
+        if let Some((key, _)) = session {
+            let file = find(&home, &format!("{}.jsonl", output.session_id))
+                .context("the agent left no session")?;
+            let mut db = self.db.clone();
+            Session::upsert_by_id(key)
+                .session_id(output.session_id.clone())
+                .path(file.strip_prefix(&home)?.to_string_lossy().into_owned())
+                .transcript(std::fs::read_to_string(&file)?)
+                .updated_at(Timestamp::now())
+                .exec(&mut db)
+                .await?;
+        }
+        Ok(output.result)
+    }
 }
 
-async fn attempt(agents: &Agents, task_id: i64) -> anyhow::Result<()> {
-    let mut db = agents.db.clone();
-    Task::filter_by_id(task_id)
+pub async fn mark_screened(
+    db: &Db,
+    thread_id: &str,
+    only: Option<&[String]>,
+) -> anyhow::Result<()> {
+    let mut db = db.clone();
+    Thread::filter_by_id(thread_id.to_owned())
         .update()
-        .state(TaskState::Running)
+        .screened(true)
         .exec(&mut db)
         .await?;
-    let task = Task::get_by_id(&mut db, task_id).await?;
-    let thread = Thread::get_by_id(&mut db, &task.thread_id).await?;
-    let mut comments = Comment::filter_by_thread_id(thread.id.clone())
+    for comment in Comment::filter_by_thread_id(thread_id.to_owned())
         .exec(&mut db)
-        .await?;
-    comments.sort_by_key(|comment| comment.created_at);
-    let prompt = prompt(&agents.prompts, &task.agent)?;
+        .await?
+    {
+        if !comment.screened && only.is_none_or(|only| only.contains(&comment.id)) {
+            Comment::filter_by_id(comment.id)
+                .update()
+                .screened(true)
+                .exec(&mut db)
+                .await?;
+        }
+    }
+    Ok(())
+}
+
+pub fn repo_of(thread: &Thread) -> anyhow::Result<Repo> {
     let (owner, name) = thread.repo.split_once('/').context("bad repo name")?;
-    let repo = Repo {
+    Ok(Repo {
         owner: owner.to_owned(),
         name: name.to_owned(),
-    };
-    let repo_token = agents.code_host.repo_token(&repo).await?;
-
-    let place = agents
-        .data
-        .join(thread.id.replace(|c: char| !c.is_ascii_alphanumeric(), "-"));
-    let home = place.join("home");
-    let work = place.join("work");
-    std::fs::create_dir_all(&home)?;
-    std::fs::create_dir_all(&work)?;
-    let session_key = format!("{}:{}", thread.id, task.agent);
-    let previous = Session::filter_by_id(session_key.clone())
-        .first()
-        .exec(&mut db)
-        .await?;
-    if let Some(session) = &previous {
-        let path = home.join(&session.path);
-        std::fs::create_dir_all(path.parent().context("session path has no folder")?)?;
-        std::fs::write(path, &session.transcript)?;
-    }
-
-    let mut command = tokio::process::Command::new(&agents.command);
-    command
-        .current_dir(&work)
-        .env_clear()
-        .env("PATH", std::env::var("PATH").unwrap_or_default())
-        .env("HOME", &home)
-        .env("ANTHROPIC_BASE_URL", &agents.proxy_url)
-        .env("ANTHROPIC_API_KEY", &task.token)
-        .env("GH_TOKEN", &repo_token)
-        .args(["-p", &conversation(&thread, &comments)])
-        .args(["--output-format", "json"])
-        .args(["--model", &prompt.model])
-        .args(["--append-system-prompt", &prompt.body]);
-    if let Some(session) = &previous {
-        command.args(["--resume", &session.session_id]);
-    }
-    let output = command.output().await?;
-    if !output.status.success() {
-        bail!(
-            "the agent exited with {}: {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-    let output: Output = serde_json::from_slice(&output.stdout).context("agent output")?;
-    if output.is_error {
-        bail!("the agent failed: {}", output.result);
-    }
-
-    let file = find(&home, &format!("{}.jsonl", output.session_id))
-        .context("the agent left no session")?;
-    Session::upsert_by_id(session_key)
-        .session_id(output.session_id.clone())
-        .path(file.strip_prefix(&home)?.to_string_lossy().into_owned())
-        .transcript(std::fs::read_to_string(&file)?)
-        .updated_at(Timestamp::now())
-        .exec(&mut db)
-        .await?;
-
-    let posted = agents
-        .code_host
-        .comment(&repo, thread.number as u64, &output.result)
-        .await?;
-    Comment::upsert_by_id(posted.id)
-        .thread_id(thread.id.clone())
-        .author(agents.bot_login())
-        .body(output.result)
-        .url(posted.url)
-        .created_at(Timestamp::now())
-        .exec(&mut db)
-        .await?;
-    Task::filter_by_id(task_id)
-        .update()
-        .state(TaskState::Done)
-        .finished_at(Some(Timestamp::now()))
-        .exec(&mut db)
-        .await?;
-    Ok(())
+    })
 }

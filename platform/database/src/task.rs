@@ -6,12 +6,12 @@ pub struct Task {
     #[auto]
     pub id: i64,
 
-    #[index]
+    #[unique]
     pub thread_id: String,
 
-    pub agent: String,
-
     pub state: TaskState,
+
+    pub stage: String,
 
     #[index]
     pub token: String,
@@ -20,7 +20,7 @@ pub struct Task {
 
     pub created_at: Timestamp,
 
-    pub finished_at: Option<Timestamp>,
+    pub updated_at: Timestamp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, toasty::Embed)]
@@ -29,4 +29,42 @@ pub enum TaskState {
     Running,
     Done,
     Crashed,
+    WaitingOnUser,
+    Blocked,
+    BlockedByScreener,
+    Paused,
+    OutOfTokens,
+    Cancelled,
+}
+
+impl TaskState {
+    pub fn name(self) -> &'static str {
+        match self {
+            TaskState::Queued => "queued",
+            TaskState::Running => "running",
+            TaskState::WaitingOnUser => "waiting_on_user",
+            TaskState::Blocked => "blocked",
+            TaskState::BlockedByScreener => "blocked_by_screener",
+            TaskState::Paused => "paused",
+            TaskState::Crashed => "crashed",
+            TaskState::OutOfTokens => "out_of_tokens",
+            TaskState::Cancelled => "cancelled",
+            TaskState::Done => "done",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TaskState::Queued => "Queued",
+            TaskState::Running => "Running",
+            TaskState::WaitingOnUser => "Waiting on user",
+            TaskState::Blocked => "Blocked",
+            TaskState::BlockedByScreener => "Blocked by screener",
+            TaskState::Paused => "Paused",
+            TaskState::Crashed => "Crashed",
+            TaskState::OutOfTokens => "Out of tokens",
+            TaskState::Cancelled => "Cancelled",
+            TaskState::Done => "Done",
+        }
+    }
 }

@@ -21,6 +21,8 @@ pub struct Thread {
 
     pub url: String,
 
+    pub screened: bool,
+
     pub updated_at: Timestamp,
 }
 

@@ -1,13 +1,18 @@
 use codehost::{Change, CommentSnapshot, ThreadSnapshot, mentions};
 use database::{Comment, Db, Event, Task, TaskState, Thread, ThreadKind};
-
-use crate::agents::{self, Agents};
 use jiff::Timestamp;
 use toasty::Executor;
 
+use crate::agents::{self, Agents};
+
 pub enum Receipt {
-    Stored { task: Option<i64> },
+    Stored { kick: Option<i64> },
     Duplicate,
+}
+
+pub struct Incoming {
+    pub mention: bool,
+    pub writer: bool,
 }
 
 fn kind(kind: codehost::ThreadKind) -> ThreadKind {
@@ -17,7 +22,14 @@ fn kind(kind: codehost::ThreadKind) -> ThreadKind {
     }
 }
 
-async fn store_thread(db: &mut impl Executor, thread: &ThreadSnapshot) -> toasty::Result<()> {
+async fn store_thread(
+    db: &mut impl Executor,
+    bot: &str,
+    thread: &ThreadSnapshot,
+) -> toasty::Result<()> {
+    let known = Thread::filter_by_id(thread.id()).first().exec(db).await?;
+    let screened = thread.author == bot
+        || known.is_some_and(|known| known.screened && known.body == thread.body);
     Thread::upsert_by_id(thread.id())
         .repo(thread.repo.full_name())
         .number(thread.number as i64)
@@ -27,6 +39,7 @@ async fn store_thread(db: &mut impl Executor, thread: &ThreadSnapshot) -> toasty
         .open(thread.open)
         .author(thread.author.clone())
         .url(thread.url.clone())
+        .screened(screened)
         .updated_at(Timestamp::now())
         .exec(db)
         .await?;
@@ -35,42 +48,66 @@ async fn store_thread(db: &mut impl Executor, thread: &ThreadSnapshot) -> toasty
 
 async fn store_comment(
     db: &mut impl Executor,
+    bot: &str,
     thread: &ThreadSnapshot,
     comment: &CommentSnapshot,
 ) -> toasty::Result<()> {
+    let known = Comment::filter_by_id(comment.id.clone())
+        .first()
+        .exec(db)
+        .await?;
+    let created_at = known
+        .as_ref()
+        .map_or_else(Timestamp::now, |known| known.created_at);
+    let screened = comment.author == bot
+        || known.is_some_and(|known| known.screened && known.body == comment.body);
     Comment::upsert_by_id(comment.id.clone())
         .thread_id(thread.id())
         .author(comment.author.clone())
         .body(comment.body.clone())
         .url(comment.url.clone())
-        .created_at(Timestamp::now())
+        .screened(screened)
+        .created_at(created_at)
         .exec(db)
         .await?;
     Ok(())
 }
 
-pub async fn wants_work(agents: &Agents, change: Option<&Change>) -> anyhow::Result<bool> {
+pub async fn incoming(
+    agents: &Agents,
+    change: Option<&Change>,
+) -> anyhow::Result<Option<Incoming>> {
     let Some(change) = change else {
-        return Ok(false);
+        return Ok(None);
     };
     let Some(post) = change.new_post() else {
-        return Ok(false);
+        return Ok(None);
     };
-    if post.author == agents.bot_login() || !mentions(&post.body, &agents.bot) {
-        return Ok(false);
+    if post.author == agents.bot_login() {
+        return Ok(None);
     }
-    if post.can_write {
-        return Ok(true);
+    let mention = mentions(&post.body, &agents.bot);
+    let mut db = agents.db.clone();
+    let has_task = Task::filter_by_thread_id(change.thread().id())
+        .first()
+        .exec(&mut db)
+        .await?
+        .is_some();
+    if !mention && !has_task {
+        return Ok(None);
     }
-    agents
-        .code_host
-        .can_write(&change.thread().repo, &post.author)
-        .await
+    let writer = post.can_write
+        || agents
+            .code_host
+            .can_write(&change.thread().repo, &post.author)
+            .await?;
+    Ok(Some(Incoming { mention, writer }))
 }
 
 pub async fn receive(
     db: &Db,
-    wants_work: bool,
+    bot: &str,
+    incoming: Option<Incoming>,
     delivery_id: &str,
     event: &str,
     change: Option<Change>,
@@ -89,27 +126,61 @@ pub async fn receive(
     }
     let Some(change) = change else {
         tx.commit().await?;
-        return Ok(Receipt::Stored { task: None });
+        return Ok(Receipt::Stored { kick: None });
     };
-    store_thread(&mut tx, change.thread()).await?;
+    store_thread(&mut tx, bot, change.thread()).await?;
     if let Change::Comment {
         thread, comment, ..
     } = &change
     {
-        store_comment(&mut tx, thread, comment).await?;
+        store_comment(&mut tx, bot, thread, comment).await?;
     }
-    let mut task = None;
-    if wants_work {
-        let created = Task::create()
-            .thread_id(change.thread().id())
-            .agent(agents::RESPONDER)
-            .state(TaskState::Queued)
-            .token(agents::token())
-            .created_at(Timestamp::now())
+    let mut kick = None;
+    if let Some(incoming) = incoming.filter(|incoming| incoming.writer) {
+        let thread_id = change.thread().id();
+        let task = Task::filter_by_thread_id(thread_id.clone())
+            .first()
             .exec(&mut tx)
             .await?;
-        task = Some(created.id);
+        let now = Timestamp::now();
+        match task {
+            None if incoming.mention => {
+                let created = Task::create()
+                    .thread_id(thread_id)
+                    .state(TaskState::Queued)
+                    .stage(agents::INTERVIEWER)
+                    .token(agents::token())
+                    .created_at(now)
+                    .updated_at(now)
+                    .exec(&mut tx)
+                    .await?;
+                kick = Some(created.id);
+            }
+            Some(task) if task.state == TaskState::WaitingOnUser => {
+                Task::filter_by_id(task.id)
+                    .update()
+                    .state(TaskState::Queued)
+                    .updated_at(now)
+                    .exec(&mut tx)
+                    .await?;
+                kick = Some(task.id);
+            }
+            Some(task)
+                if incoming.mention
+                    && matches!(task.state, TaskState::Done | TaskState::Cancelled) =>
+            {
+                Task::filter_by_id(task.id)
+                    .update()
+                    .state(TaskState::Queued)
+                    .stage(agents::INTERVIEWER)
+                    .updated_at(now)
+                    .exec(&mut tx)
+                    .await?;
+                kick = Some(task.id);
+            }
+            _ => {}
+        }
     }
     tx.commit().await?;
-    Ok(Receipt::Stored { task })
+    Ok(Receipt::Stored { kick })
 }

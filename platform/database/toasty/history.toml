@@ -9,3 +9,8 @@ snapshot_name = "0000_snapshot.toml"
 id = 585511050862318507
 name = "0001_create_tasks_and_sessions.sql"
 snapshot_name = "0001_snapshot.toml"
+
+[[migrations]]
+id = 1532412524726011235
+name = "0002_one_task_per_thread_with_steps.sql"
+snapshot_name = "0002_snapshot.toml"

@@ -53,11 +53,12 @@ async fn main() {
             |_| std::env::temp_dir().join(format!("chaudiere-{}", std::process::id())),
             PathBuf::from,
         ),
+        running: Default::default(),
     };
     let secret = webhooks::WebhookSecret(required("GITHUB_WEBHOOK_SECRET"));
     tokio::spawn(topcoat::serve(
         webhook_listener,
-        webhooks::router(agents, secret),
+        webhooks::router(agents.clone(), secret),
     ));
     let upstream = proxy::Upstream {
         url: std::env::var("ANTHROPIC_UPSTREAM")
@@ -65,7 +66,11 @@ async fn main() {
         credential: proxy::Credential::from_env(),
         client: reqwest::Client::new(),
     };
-    let router = dashboard::router().with(db).with(code_host).with(upstream);
+    let router = dashboard::router()
+        .with(db)
+        .with(code_host)
+        .with(upstream)
+        .with(agents);
     let router = match fake {
         Some(fake) => router.with(fake),
         None => router,

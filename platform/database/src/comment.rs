@@ -14,5 +14,7 @@ pub struct Comment {
 
     pub url: String,
 
+    pub screened: bool,
+
     pub created_at: Timestamp,
 }

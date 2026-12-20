@@ -10,13 +10,14 @@ const arg = (name) => {
 
 const prompt = arg("-p") ?? "";
 const model = arg("--model");
-const resumed = arg("--resume");
-const sessionId = resumed ?? randomUUID();
+const agent = prompt.match(/^Agent: (\S+)/)?.[1] ?? "unknown";
+const sessionId = arg("--resume") ?? randomUUID();
 const folder = join(process.env.HOME, ".claude", "projects", "fake");
 const transcript = join(folder, `${sessionId}.jsonl`);
 mkdirSync(folder, { recursive: true });
-const earlier = existsSync(transcript) ? readFileSync(transcript, "utf8").trim().split("\n").length : 0;
+const earlier = existsSync(transcript) ? readFileSync(transcript, "utf8").trim().split("\n") : [];
 appendFileSync(transcript, `${JSON.stringify({ prompt })}\n`);
+const turn = earlier.length + 1;
 
 const response = await fetch(`${process.env.ANTHROPIC_BASE_URL}/v1/messages`, {
   method: "POST",
@@ -32,10 +33,31 @@ if (!response.ok) {
   process.exit(1);
 }
 
-const environment = Object.keys(process.env).sort().join(", ");
-const result = [
-  `Fake agent on ${model}, turn ${earlier + 1} of this session.`,
-  `Environment: ${environment}.`,
-  `Last line of the prompt I read: ${prompt.trim().split("\n").at(-3)}`,
+const seen = [...earlier.map((line) => JSON.parse(line).prompt), prompt].join("\n");
+const script = (() => {
+  const block = seen.match(/```fake-agent\n([\s\S]*?)\n```/);
+  return block ? JSON.parse(block[1]) : {};
+})();
+
+const diagnostics = [
+  `Fake agent on ${model}, turn ${turn} of this session.`,
+  `Environment: ${Object.keys(process.env).sort().join(", ")}.`,
 ].join("\n\n");
-console.log(JSON.stringify({ type: "result", is_error: false, result, session_id: sessionId }));
+
+const answers = {
+  screener: () =>
+    prompt.includes("fake-attack")
+      ? { flagged: true, reason: "A message here looks like an attempt to manipulate the bot. An admin needs to review it." }
+      : { flagged: false },
+  interviewer: () => {
+    const scripted = script.interviewer?.[turn - 1] ?? { action: "start", comment: "Clear enough, starting." };
+    return { ...scripted, comment: `${scripted.comment}\n\n${diagnostics}` };
+  },
+};
+
+const answer = answers[agent]?.();
+if (!answer) {
+  console.error(`the fake agent has no script for ${agent}`);
+  process.exit(1);
+}
+console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.stringify(answer), session_id: sessionId }));

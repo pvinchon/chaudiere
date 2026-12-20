@@ -3,17 +3,22 @@ paths:
   - "apps/service/src/agents.rs"
   - "apps/service/src/proxy.rs"
   - "apps/service/src/inbox.rs"
+  - "apps/service/src/threads.rs"
   - "prompts/**"
   - "e2e/support/fake-agent.mjs"
+  - "e2e/support/tasks.ts"
 ---
 
-# Agents
+# Agents and tasks
 
-- Work starts only from a new post (an opened issue or pull request, a created comment) that mentions `@$GITHUB_APP_SLUG` outside quotes and code, by someone with write access. An author association of OWNER, MEMBER or COLLABORATOR settles it; otherwise the code host is asked for the author's permission on the repo, because GitHub shows a private org member to the App as a CONTRIBUTOR. Edits never start work. The bot's own posts never start work.
-- The task is created in the same transaction as the event that asked for it, so a redelivered webhook never creates a second one.
-- An agent is a Claude Code compatible CLI (`AGENT_COMMAND`), run in a folder of its own with a cleared environment: `PATH`, `HOME`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` holding the task's own token, and `GH_TOKEN` scoped to the one repo. No service secret ever reaches it.
-- The agent reaches Claude only through the service's proxy at `/proxy/anthropic`, which accepts a task token while that task is running and swaps in the real credential: `CLAUDE_CODE_OAUTH_TOKEN` (a Claude subscription, used for live tests) when set, otherwise `ANTHROPIC_API_KEY`. Agents keep Claude Code's own system prompt and get theirs appended, which subscription requests need.
-- Each agent's prompt is `prompts/<agent>.md`, and its model sits in that file's frontmatter, so prompt and model change together.
-- One session per thread and agent. Its transcript is stored in Postgres after each run and written back before the next, which resumes it with `--resume`.
-- Tier 2 runs the same code with `e2e/support/fake-agent.mjs` as the CLI and a local stand-in for the Anthropic API, so the environment, the proxy and session resume are all exercised without Claude.
-- A run that fails marks its task crashed with the error, shown as the task's tooltip on the threads page.
+- One task per thread, created by a new post (an opened issue or pull request, a created comment) that mentions `@$GITHUB_APP_SLUG` outside quotes and code, by someone with write access. An author association of OWNER, MEMBER or COLLABORATOR settles it; otherwise the code host is asked for the author's permission on the repo, because GitHub shows a private org member to the App as a CONTRIBUTOR. Edits and the bot's own posts never start work.
+- A task has a state (the glossary's, in `TaskState`) and a stage: the agent it runs next. A writer's post on a task waiting on the user queues it again; a mention on a done or cancelled task restarts it at the interview.
+- The task is queued in the same transaction as the event that asked for it, so a redelivered webhook never queues it twice. `Agents::kick` runs queued tasks one step at a time, at most one runner per task in this process.
+- Every step starts by screening what nobody has screened yet: the thread's body and comments are marked screened only once the screener passes them, and a change to their text unmarks them. Nothing unscreened reaches another agent. A flag posts the screener's general reason and blocks the task until an admin clears it on the threads page, which marks everything screened and posts a comment.
+- Agents answer with a JSON object that the runner acts on: the screener with `flagged` and `reason`, the interviewer with `action` (`ask` waits on the user, `start` moves to the tester) and `comment`.
+- An agent is a Claude Code compatible CLI (`AGENT_COMMAND`), run in a folder of its own with a cleared environment: `PATH`, `HOME`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` holding the task's token, and `GH_TOKEN` scoped to the one repo. No service secret ever reaches it.
+- The agent reaches Claude only through the proxy at `/proxy/anthropic`, which accepts a task's token while that task is running and swaps in the real credential: `CLAUDE_CODE_OAUTH_TOKEN` (a Claude subscription, used for live tests) when set, otherwise `ANTHROPIC_API_KEY`. The token changes at every step. Agents keep Claude Code's own system prompt and get theirs appended, which subscription requests need.
+- Each agent's prompt is `prompts/<agent>.md`, with its model in the frontmatter, so prompt and model change together.
+- One session per thread and agent, stored in Postgres after each run and resumed with only the messages that arrived since. The screener never resumes: it judges each batch fresh.
+- Every agent run is a step, recorded with its outcome. A run that fails crashes the task, with the error as the task's tooltip.
+- Tier 2 runs the same code with `e2e/support/fake-agent.mjs` as the CLI and a local stand-in for the Anthropic API. Tests script it from the issue body with a fenced `fake-agent` JSON block (answers per agent and turn); the fake screener flags any message containing `fake-attack`.
