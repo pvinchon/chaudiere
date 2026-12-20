@@ -3,6 +3,7 @@ mod agents;
 mod dashboard;
 mod fake;
 mod inbox;
+mod metrics;
 mod proxy;
 mod repos;
 mod threads;

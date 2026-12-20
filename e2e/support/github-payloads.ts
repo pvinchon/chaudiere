@@ -34,12 +34,16 @@ export const issueComment = (
   title: string,
   id: number,
   body: string,
-  { onPullRequest = false, author = { login: "bob", association: "MEMBER" } }: { onPullRequest?: boolean; author?: Author } = {},
+  {
+    onPullRequest = false,
+    author = { login: "bob", association: "MEMBER" },
+    issueBody = "",
+  }: { onPullRequest?: boolean; author?: Author; issueBody?: string } = {},
 ) => ({
   event: "issue_comment",
   payload: {
     action: "created",
-    issue: issue(number, title, onPullRequest ? { pull_request: {} } : {}),
+    issue: issue(number, title, onPullRequest ? { pull_request: {} } : {}, owner, issueBody),
     comment: {
       id,
       user: { login: author.login },

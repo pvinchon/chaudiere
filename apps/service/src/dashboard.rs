@@ -32,6 +32,7 @@ async fn shell(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
                         <a href="/threads">"Threads"</a>
                         <a href="/events">"Events"</a>
                         <a href="/workers">"Workers"</a>
+                        <a href="/metrics">"Metrics"</a>
                         <a href="/repos">"Repos"</a>
                     </div>
                 </nav>
