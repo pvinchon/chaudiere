@@ -33,6 +33,7 @@ pub struct Fake {
     ci_logs: Arc<Mutex<Vec<(String, String, String)>>>,
     closed: Arc<Mutex<Vec<String>>>,
     reactions: Arc<Mutex<Vec<String>>>,
+    labels: Arc<Mutex<Vec<String>>>,
 }
 
 const FIRST_PULL: u64 = 1000;
@@ -63,6 +64,7 @@ impl Fake {
             ci_logs: Default::default(),
             closed: Default::default(),
             reactions: Default::default(),
+            labels: Default::default(),
         }
     }
 
@@ -217,6 +219,17 @@ impl Fake {
             Target::Comment(id) => id.clone(),
         };
         self.reactions.lock().unwrap().push(on);
+    }
+
+    pub fn relabel(&self, repo: &Repo, number: u64, remove: &[String], add: Option<(&str, &str)>) {
+        let on = format!("{}#{number}", repo.full_name());
+        let mut labels = self.labels.lock().unwrap();
+        labels.extend(remove.iter().map(|name| format!("-{on} {name}")));
+        labels.extend(add.map(|(name, _)| format!("+{on} {name}")));
+    }
+
+    pub fn labels(&self) -> Vec<String> {
+        self.labels.lock().unwrap().clone()
     }
 
     pub fn reactions(&self) -> Vec<String> {

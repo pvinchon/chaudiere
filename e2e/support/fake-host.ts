@@ -86,3 +86,18 @@ export function isAncestor(service: Service, older: string, newer: string, owner
 export async function reactions(service: Service): Promise<string[]> {
   return (await fetch(`${service.url}/_fake/reactions`)).json();
 }
+
+export async function labels(service: Service, on: string): Promise<string[]> {
+  const log: string[] = await (await fetch(`${service.url}/_fake/labels`)).json();
+  const current = new Set<string>();
+  for (const entry of log) {
+    const [change, name] = [entry.slice(0, entry.indexOf(" ")), entry.slice(entry.indexOf(" ") + 1)];
+    if (change === `+${on}`) current.add(name);
+    if (change === `-${on}`) current.delete(name);
+  }
+  return [...current];
+}
+
+export async function labelLog(service: Service): Promise<string[]> {
+  return (await fetch(`${service.url}/_fake/labels`)).json();
+}

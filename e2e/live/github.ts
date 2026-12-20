@@ -77,6 +77,15 @@ export async function reactions(repo: string, number: number): Promise<{ content
   return (await call("GET", `/repos/${org()}/${repo}/issues/${number}/reactions`)).json();
 }
 
+export async function labels(repo: string, number: number): Promise<string[]> {
+  const found: { name: string }[] = await (await call("GET", `/repos/${org()}/${repo}/issues/${number}/labels`)).json();
+  return found.map((label) => label.name);
+}
+
+export async function addLabel(repo: string, number: number, name: string) {
+  await call("POST", `/repos/${org()}/${repo}/issues/${number}/labels`, { labels: [name] });
+}
+
 export async function mergePull(repo: string, number: number) {
   const response = await call("PUT", `/repos/${org()}/${repo}/pulls/${number}/merge`, { merge_method: "squash" });
   if (!response.ok) throw new Error(`merging failed: ${response.status} ${await response.text()}`);

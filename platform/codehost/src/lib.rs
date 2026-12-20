@@ -118,6 +118,22 @@ impl CodeHost {
         }
     }
 
+    pub async fn relabel(
+        &self,
+        repo: &Repo,
+        number: u64,
+        remove: &[String],
+        add: Option<(&str, &str)>,
+    ) -> anyhow::Result<()> {
+        match self {
+            CodeHost::GitHub(github) => github.relabel(repo, number, remove, add).await,
+            CodeHost::Fake(fake) => {
+                fake.relabel(repo, number, remove, add);
+                Ok(())
+            }
+        }
+    }
+
     pub async fn react(&self, repo: &Repo, target: &Target) -> anyhow::Result<()> {
         match self {
             CodeHost::GitHub(github) => github.react(repo, target).await,

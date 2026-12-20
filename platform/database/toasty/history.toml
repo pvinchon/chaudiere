@@ -59,3 +59,8 @@ snapshot_name = "0010_snapshot.toml"
 id = 4413333146803971765
 name = "0011_last_ci_result.sql"
 snapshot_name = "0011_snapshot.toml"
+
+[[migrations]]
+id = 2086535438379191899
+name = "0012_labels.sql"
+snapshot_name = "0012_snapshot.toml"

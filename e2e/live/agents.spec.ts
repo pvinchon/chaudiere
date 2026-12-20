@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { comments, createRepo, deleteRepo, openIssue, reactions } from "./github.ts";
+import { addLabel, comments, createRepo, deleteRepo, labels, openIssue, reactions } from "./github.ts";
 import { repoName } from "./run.ts";
 import { liveService } from "./tunnel.ts";
 
@@ -22,7 +22,7 @@ async function settledThread(page: Page, url: string, repo: string, number: numb
 const botReplies = async (repo: string, number: number) =>
   (await comments(repo, number)).filter((c) => c.user.login === `${bot}[bot]`);
 
-test("mentioning the bot on GitHub gets the interviewer's reply from Claude, on the subscription", async ({ page }) => {
+test("mentioning the bot on GitHub gets the interviewer's reply from Claude, on the subscription, and one state label that is put back when changed by hand", async ({ page }) => {
   test.setTimeout(8 * 60_000);
   const repo = repoName("agent");
   await createRepo(repo);
@@ -39,6 +39,12 @@ test("mentioning the bot on GitHub gets the interviewer's reply from Claude, on 
     expect(await reactions(repo, issue.number)).toContainEqual(
       expect.objectContaining({ content: "eyes", user: expect.objectContaining({ login: `${bot}[bot]` }) }),
     );
+    const prefix = `${bot?.replace(/-bot$/, "")}: `;
+    const state = async () => (await labels(repo, issue.number)).filter((name) => name.startsWith(prefix));
+    await expect.poll(state, { timeout: 60_000, intervals: [3_000] }).toHaveLength(1);
+    const [settledLabel] = await state();
+    await addLabel(repo, issue.number, `${prefix}done`);
+    await expect.poll(state, { timeout: 60_000, intervals: [3_000] }).toEqual([settledLabel]);
     const [reply] = await botReplies(repo, issue.number);
     expect(reply.body.length).toBeGreaterThan(20);
     await page.goto(`${service.url}/issues`);

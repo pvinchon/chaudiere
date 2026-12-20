@@ -39,6 +39,11 @@ struct Repository {
 }
 
 #[derive(Deserialize)]
+struct Label {
+    name: String,
+}
+
+#[derive(Deserialize)]
 struct Issue {
     number: u64,
     title: String,
@@ -48,6 +53,7 @@ struct Issue {
     html_url: String,
     author_association: Option<String>,
     pull_request: Option<serde_json::Value>,
+    labels: Option<Vec<Label>>,
 }
 
 #[derive(Deserialize)]
@@ -109,6 +115,9 @@ fn snapshot(repository: Repository, issue: Issue, kind: IssueKind) -> IssueSnaps
         open: issue.state == "open",
         author: issue.user.login,
         url: issue.html_url,
+        labels: issue
+            .labels
+            .map(|labels| labels.into_iter().map(|label| label.name).collect()),
     }
 }
 

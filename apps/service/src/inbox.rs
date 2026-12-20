@@ -1,5 +1,5 @@
 use codehost::{Change, CiResult, CommentSnapshot, IssueSnapshot, Merged, mentions};
-use database::{Comment, Db, Delivery, Issue, IssueKind, Thread, ThreadState};
+use database::{Comment, Db, Delivery, Issue, IssueKind, Labels, Thread, ThreadState};
 use jiff::Timestamp;
 use toasty::Executor;
 
@@ -43,6 +43,12 @@ async fn store_issue(
         .updated_at(Timestamp::now())
         .exec(db)
         .await?;
+    if let Some(labels) = &issue.labels {
+        Labels::upsert_by_issue_id(issue.id())
+            .names(labels.join("\n"))
+            .exec(db)
+            .await?;
+    }
     Ok(())
 }
 

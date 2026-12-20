@@ -16,6 +16,7 @@ pub struct IssueSnapshot {
     pub open: bool,
     pub author: String,
     pub url: String,
+    pub labels: Option<Vec<String>>,
 }
 
 impl IssueSnapshot {

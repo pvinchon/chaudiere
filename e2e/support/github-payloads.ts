@@ -89,6 +89,15 @@ export function pullRequestMerged(number: number, title: string, branch: string)
   };
 }
 
+export const issueLabeled = (number: number, title: string, labels: string[]) => ({
+  event: "issues",
+  payload: {
+    action: "labeled",
+    issue: issue(number, title, { labels: labels.map((name) => ({ name })) }),
+    repository,
+  },
+});
+
 export const issueClosed = (number: number, title: string) => ({
   event: "issues",
   payload: { action: "closed", issue: issue(number, title, { state: "closed" }), repository },

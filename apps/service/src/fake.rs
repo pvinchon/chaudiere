@@ -97,6 +97,11 @@ async fn merge(cx: &Cx, Json(merge): Json<Merge>) -> Result<&'static str> {
     Ok("merged")
 }
 
+#[route(GET "/_fake/labels")]
+async fn labels(cx: &Cx) -> Result<Json<Vec<String>>> {
+    Ok(Json(fake(cx)?.labels()))
+}
+
 #[route(GET "/_fake/reactions")]
 async fn reactions(cx: &Cx) -> Result<Json<Vec<String>>> {
     Ok(Json(fake(cx)?.reactions()))

@@ -213,6 +213,50 @@ impl GitHub {
         Ok(())
     }
 
+    pub async fn relabel(
+        &self,
+        repo: &Repo,
+        number: u64,
+        remove: &[String],
+        add: Option<(&str, &str)>,
+    ) -> anyhow::Result<()> {
+        let client = self.installation_for(repo).await?;
+        let base = format!("/repos/{}/{}", repo.owner, repo.name);
+        for name in remove {
+            let encoded = name
+                .replace('%', "%25")
+                .replace(' ', "%20")
+                .replace(':', "%3A");
+            let removed: Result<serde_json::Value, _> = client
+                .delete(
+                    format!("{base}/issues/{number}/labels/{encoded}"),
+                    None::<&()>,
+                )
+                .await;
+            if let Err(octocrab::Error::GitHub { source, .. }) = &removed
+                && source.status_code == 404
+            {
+                continue;
+            }
+            removed?;
+        }
+        if let Some((name, color)) = add {
+            let _: Result<serde_json::Value, _> = client
+                .post(
+                    format!("{base}/labels"),
+                    Some(&serde_json::json!({ "name": name, "color": color })),
+                )
+                .await;
+            let _: serde_json::Value = client
+                .post(
+                    format!("{base}/issues/{number}/labels"),
+                    Some(&serde_json::json!({ "labels": [name] })),
+                )
+                .await?;
+        }
+        Ok(())
+    }
+
     pub async fn react(&self, repo: &Repo, target: &Target) -> anyhow::Result<()> {
         let client = self.installation_for(repo).await?;
         let base = format!("/repos/{}/{}", repo.owner, repo.name);

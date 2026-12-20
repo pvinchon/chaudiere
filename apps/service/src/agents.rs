@@ -13,6 +13,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use tokio::sync::{Mutex, Notify};
 
 mod build;
+mod labels;
 
 pub const SCREENER: &str = "screener";
 pub const INTERVIEWER: &str = "interviewer";
@@ -300,6 +301,9 @@ impl Agents {
                 let handle = tokio::spawn(self.clone().drive(thread.id));
                 busy.insert(thread.id, handle.abort_handle());
             }
+        }
+        if let Err(error) = self.relabel().await {
+            eprintln!("labels: {error:#}");
         }
         Ok(())
     }
