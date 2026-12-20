@@ -14,7 +14,7 @@ jobs:
       - run: "true"
 `;
 
-test("Claude writes the tests and the change, reviewers approve each, the bot opens a PR with progress comments, and merging it closes the issue", async ({ page }) => {
+test("Claude writes the tests and the change, reviewers approve each, the bot opens a PR with progress comments, steering on the PR adds commits to it, and merging it closes the issue", async ({ page }) => {
   test.setTimeout(25 * 60_000);
   const org = process.env.TEST_ORG;
   const bot = process.env.GITHUB_APP_SLUG;
@@ -56,6 +56,20 @@ test("Claude writes the tests and the change, reviewers approve each, the bot op
     expect(onIssue.some((body) => body.includes(pull.html_url))).toBe(true);
 
     await page.goto(`${pull.html_url}/files`);
+
+    const before = messages.length;
+    await commentOn(
+      repo,
+      pull.number,
+      `@${bot} Also make \`hello.sh\` print \`Hello, <name>!\` when it is given a name as its first argument, with a test for it. Go ahead without questions.`,
+    );
+    await expect(async () => {
+      expect((await pullCommits(repo, pull.number)).length).toBeGreaterThan(before);
+    }).toPass({ timeout: 20 * 60_000, intervals: [15_000] });
+    await page.waitForTimeout(5_000);
+    await settled(page, service.url, thread, (state, stage) => state === "waiting_on_user" && stage === "merge", 20 * 60_000);
+    expect(await pulls(repo)).toHaveLength(1);
+    await page.goto(pull.html_url);
 
     await mergePull(repo, pull.number);
     await settled(page, service.url, thread, (state) => state === "done");

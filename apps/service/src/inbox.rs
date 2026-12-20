@@ -88,11 +88,7 @@ pub async fn incoming(
     }
     let mention = mentions(&post.body, &agents.bot);
     let mut db = agents.db.clone();
-    let has_task = Task::filter_by_thread_id(change.thread().id())
-        .first()
-        .exec(&mut db)
-        .await?
-        .is_some();
+    let has_task = task_of(&mut db, change.thread()).await?.is_some();
     if !mention && !has_task {
         return Ok(None);
     }
@@ -102,6 +98,25 @@ pub async fn incoming(
             .can_write(&change.thread().repo, &post.author)
             .await?;
     Ok(Some(Incoming { mention, writer }))
+}
+
+async fn task_of(db: &mut impl Executor, thread: &ThreadSnapshot) -> toasty::Result<Option<Task>> {
+    if let Some(task) = Task::filter_by_thread_id(thread.id())
+        .first()
+        .exec(db)
+        .await?
+    {
+        return Ok(Some(task));
+    }
+    if thread.kind != codehost::ThreadKind::PullRequest {
+        return Ok(None);
+    }
+    let prefix = format!("{}#", thread.repo.full_name());
+    Ok(Task::filter_by_pull(Some(thread.number as i64))
+        .exec(db)
+        .await?
+        .into_iter()
+        .find(|task| task.thread_id.starts_with(&prefix)))
 }
 
 pub async fn receive_ci(db: &Db, delivery_id: &str, ci: CiResult) -> toasty::Result<Receipt> {
@@ -180,10 +195,7 @@ pub async fn receive(
     let mut kick = None;
     if let Some(incoming) = incoming.filter(|incoming| incoming.writer) {
         let thread_id = change.thread().id();
-        let task = Task::filter_by_thread_id(thread_id.clone())
-            .first()
-            .exec(&mut tx)
-            .await?;
+        let task = task_of(&mut tx, change.thread()).await?;
         let now = Timestamp::now();
         match task {
             None if incoming.mention => {
@@ -200,7 +212,21 @@ pub async fn receive(
                     .await?;
                 kick = Some(created.id);
             }
-            Some(task) if task.state == TaskState::WaitingOnUser => {
+            Some(task)
+                if incoming.mention
+                    && task.state == TaskState::WaitingOnUser
+                    && task.stage == agents::MERGE =>
+            {
+                Task::filter_by_id(task.id)
+                    .update()
+                    .state(TaskState::Queued)
+                    .stage(agents::INTERVIEWER)
+                    .updated_at(now)
+                    .exec(&mut tx)
+                    .await?;
+                kick = Some(task.id);
+            }
+            Some(task) if task.state == TaskState::WaitingOnUser && task.stage != agents::MERGE => {
                 Task::filter_by_id(task.id)
                     .update()
                     .state(TaskState::Queued)

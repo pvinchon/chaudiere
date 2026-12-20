@@ -21,6 +21,7 @@ pub struct Task {
     #[index]
     pub branch: Option<String>,
 
+    #[index]
     pub pull: Option<i64>,
 
     pub attempts: i64,

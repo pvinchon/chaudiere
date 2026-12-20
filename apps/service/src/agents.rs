@@ -173,7 +173,11 @@ impl Work<'_> {
 
 fn written(bot: &str, comment: &Comment) -> String {
     let you = if comment.author == bot { " (you)" } else { "" };
-    format!("{}{you} wrote:\n{}", comment.author, comment.body)
+    let place = match comment.thread_id.rsplit_once('#') {
+        Some((_, number)) => format!(" on #{number}"),
+        None => String::new(),
+    };
+    format!("{}{you} wrote{place}:\n{}", comment.author, comment.body)
 }
 
 impl Agents {
@@ -281,6 +285,18 @@ impl Agents {
         let mut comments = Comment::filter_by_thread_id(thread.id.clone())
             .exec(&mut db)
             .await?;
+        let pull = match task.pull {
+            Some(pull) => {
+                let pull = Thread::get_by_id(&mut db, &format!("{}#{pull}", thread.repo)).await?;
+                comments.extend(
+                    Comment::filter_by_thread_id(pull.id.clone())
+                        .exec(&mut db)
+                        .await?,
+                );
+                Some(pull)
+            }
+            None => None,
+        };
         comments.sort_by_key(|comment| comment.created_at);
         let context = Work {
             task: &task,
@@ -297,22 +313,32 @@ impl Agents {
         match task.stage.as_str() {
             INTERVIEWER => {
                 let interview: Interview = self.converse(&context, INTERVIEWER, None).await?;
-                self.reply(&thread, &interview.comment).await?;
+                let bot = self.bot_login();
+                let asked_on_pull = comments
+                    .iter()
+                    .rev()
+                    .find(|comment| comment.author != bot)
+                    .is_some_and(|comment| {
+                        Some(&comment.thread_id) == pull.as_ref().map(|pull| &pull.id)
+                    });
+                let target = pull.as_ref().filter(|_| asked_on_pull).unwrap_or(&thread);
+                self.reply(target, &interview.comment).await?;
                 match interview.action {
                     InterviewAction::Ask => {
                         self.set(task_id, TaskState::WaitingOnUser, None).await?
                     }
                     InterviewAction::Start => {
-                        let plan = (interview.plan.len() > 1)
-                            .then(|| serde_json::to_string(&interview.plan))
-                            .transpose()?;
-                        let mut db = self.db.clone();
-                        Task::filter_by_id(task_id)
-                            .update()
-                            .plan(plan)
-                            .part(0)
-                            .exec(&mut db)
-                            .await?;
+                        if task.pull.is_none() {
+                            let plan = (interview.plan.len() > 1)
+                                .then(|| serde_json::to_string(&interview.plan))
+                                .transpose()?;
+                            let mut db = self.db.clone();
+                            Task::filter_by_id(task_id)
+                                .update()
+                                .plan(plan)
+                                .exec(&mut db)
+                                .await?;
+                        }
                         self.set(task_id, TaskState::Queued, Some(TESTER)).await?
                     }
                 }
@@ -537,17 +563,21 @@ pub async fn mark_screened(
         .screened(true)
         .exec(&mut db)
         .await?;
-    for comment in Comment::filter_by_thread_id(thread_id.to_owned())
-        .exec(&mut db)
-        .await?
-    {
-        if !comment.screened && only.is_none_or(|only| only.contains(&comment.id)) {
-            Comment::filter_by_id(comment.id)
-                .update()
-                .screened(true)
-                .exec(&mut db)
-                .await?;
-        }
+    let ids = match only {
+        Some(only) => only.to_vec(),
+        None => Comment::filter_by_thread_id(thread_id.to_owned())
+            .exec(&mut db)
+            .await?
+            .into_iter()
+            .map(|comment| comment.id)
+            .collect(),
+    };
+    for id in ids {
+        Comment::filter_by_id(id)
+            .update()
+            .screened(true)
+            .exec(&mut db)
+            .await?;
     }
     Ok(())
 }
