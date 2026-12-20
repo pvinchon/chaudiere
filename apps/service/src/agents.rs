@@ -67,6 +67,30 @@ impl Pool {
     }
 }
 
+#[derive(Debug)]
+pub struct OutOfTokens(String);
+
+impl std::fmt::Display for OutOfTokens {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "out of tokens: {}", self.0)
+    }
+}
+
+impl std::error::Error for OutOfTokens {}
+
+fn out_of_tokens(result: &str) -> bool {
+    let result = result.to_lowercase();
+    [
+        "usage limit",
+        "credit balance",
+        "rate limit",
+        "rate_limit",
+        "quota",
+    ]
+    .iter()
+    .any(|sign| result.contains(sign))
+}
+
 struct Prompt {
     model: String,
     body: String,
@@ -328,13 +352,41 @@ impl Agents {
 
     async fn crash(&self, task: i64, error: anyhow::Error) {
         let mut db = self.db.clone();
+        let tokens = error.downcast_ref::<OutOfTokens>().is_some();
+        let (state, comment) = if tokens {
+            (
+                TaskState::OutOfTokens,
+                "I ran out of tokens, so I stopped here. An admin can retry this once tokens are available, and I will carry on where I stopped.".to_owned(),
+            )
+        } else {
+            let mut reason = format!("{error:#}");
+            if reason.len() > 300 {
+                let mut end = 300;
+                while !reason.is_char_boundary(end) {
+                    end -= 1;
+                }
+                reason.truncate(end);
+                reason.push_str("...");
+            }
+            (
+                TaskState::Crashed,
+                format!(
+                    "I crashed while working on this: {reason}\n\nAn admin can retry it from the dashboard."
+                ),
+            )
+        };
         let _ = Task::filter_by_id(task)
             .update()
-            .state(TaskState::Crashed)
+            .state(state)
             .error(Some(format!("{error:#}")))
             .updated_at(Timestamp::now())
             .exec(&mut db)
             .await;
+        if let Ok(task) = Task::get_by_id(&mut db, task).await
+            && let Ok(thread) = Thread::get_by_id(&mut db, &task.thread_id).await
+        {
+            let _ = self.reply(&thread, &comment).await;
+        }
     }
 
     async fn set(&self, task: i64, state: TaskState, stage: Option<&str>) -> anyhow::Result<()> {
@@ -531,7 +583,11 @@ impl Agents {
                     .filter(|comment| comment.created_at > session.updated_at)
                     .map(|comment| written(&bot, comment))
                     .collect();
-                format!("New messages since your last turn:\n\n{}", new.join("\n\n"))
+                if new.is_empty() {
+                    "Carry on from where you stopped.".to_owned()
+                } else {
+                    format!("New messages since your last turn:\n\n{}", new.join("\n\n"))
+                }
             }
             None => {
                 let mut parts = vec![context.heading(), context.opening()];
@@ -655,9 +711,6 @@ impl Agents {
             );
         }
         let output: Output = serde_json::from_slice(&output.stdout).context("agent output")?;
-        if output.is_error {
-            bail!("the agent failed: {}", output.result);
-        }
         if let Some((key, _)) = session {
             let file = find(&home, &format!("{}.jsonl", output.session_id))
                 .context("the agent left no session")?;
@@ -669,6 +722,12 @@ impl Agents {
                 .updated_at(Timestamp::now())
                 .exec(&mut db)
                 .await?;
+        }
+        if output.is_error && out_of_tokens(&output.result) {
+            return Err(OutOfTokens(output.result).into());
+        }
+        if output.is_error {
+            bail!("the agent failed: {}", output.result);
         }
         Ok(output.result)
     }

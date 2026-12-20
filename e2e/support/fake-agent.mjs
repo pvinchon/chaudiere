@@ -97,6 +97,15 @@ if (slow && process.env.ANTHROPIC_BASE_URL?.includes(`:${slow.port}/`)) {
 }
 if (script.delay) await new Promise((resolve) => setTimeout(resolve, script.delay));
 
+if (script.crash?.[agent]?.includes(turn)) {
+  console.error("the fake agent crashed as scripted");
+  process.exit(3);
+}
+if (script.out_of_tokens?.[agent]?.includes(turn)) {
+  console.log(JSON.stringify({ type: "result", is_error: true, result: "Claude AI usage limit reached", session_id: sessionId }));
+  process.exit(0);
+}
+
 const answer = answers[agent]?.();
 if (!answer) {
   console.error(`the fake agent has no script for ${agent}`);

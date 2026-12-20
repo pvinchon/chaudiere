@@ -10,6 +10,7 @@ paths:
   - "apps/service/src/workers.rs"
   - "apps/service/src/admin.rs"
   - "e2e/tests/admin.spec.ts"
+  - "e2e/tests/failures.spec.ts"
   - "e2e/tests/workers.spec.ts"
 ---
 
@@ -26,5 +27,6 @@ paths:
 - The agent reaches Claude only through the proxy at `/proxy/anthropic`, which accepts a task's token while that task is running and swaps in the real credential: `CLAUDE_CODE_OAUTH_TOKEN` (a Claude subscription, used for live tests) when set, otherwise `ANTHROPIC_API_KEY`. The token changes at every step. Agents keep Claude Code's own system prompt and get theirs appended, which subscription requests need.
 - Each agent's prompt is `prompts/<agent>.md`, with its model in the frontmatter, so prompt and model change together.
 - One session per thread and agent, stored in Postgres after each run and resumed with only the messages that arrived since. The screener never resumes: it judges each batch fresh.
-- Every agent run is a step, recorded with its outcome. A run that fails crashes the task, with the error as the task's tooltip.
+- Every agent run is a step, recorded with its outcome. A run that fails crashes the task, with the error as the task's tooltip, and posts the (truncated) error on the thread. A Claude usage-limit or credit error instead marks the task out of tokens, after saving the session, so a retry carries on in it.
+- Closing the issue or PR (without merging) cancels its task with the reason as its error; the worker drops it on its next tick. Nothing is deleted.
 - Tier 2 runs the same code with `e2e/support/fake-agent.mjs` as the CLI and a local stand-in for the Anthropic API. Tests script it from the issue body with a fenced `fake-agent` JSON block (answers per agent and turn); the fake screener flags any message containing `fake-attack`.

@@ -85,6 +85,11 @@ export function pullRequestMerged(number: number, title: string, branch: string)
   };
 }
 
+export const issueClosed = (number: number, title: string) => ({
+  event: "issues",
+  payload: { action: "closed", issue: issue(number, title, { state: "closed" }), repository },
+});
+
 export function checkSuite(branch: string, conclusion: "success" | "failure") {
   return {
     event: "check_suite",

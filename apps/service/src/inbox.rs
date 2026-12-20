@@ -213,7 +213,29 @@ pub async fn receive(
         tx.commit().await?;
         return Ok(Receipt::Stored { kick: Vec::new() });
     };
+    let was_open = Thread::filter_by_id(change.thread().id())
+        .first()
+        .exec(&mut tx)
+        .await?
+        .is_some_and(|thread| thread.open);
     store_thread(&mut tx, bot, change.thread()).await?;
+    if was_open
+        && !change.thread().open
+        && merged.is_none()
+        && let Some(task) = task_of(&mut tx, change.thread()).await?
+        && !matches!(task.state, TaskState::Done | TaskState::Cancelled)
+    {
+        Task::filter_by_id(task.id)
+            .update()
+            .state(TaskState::Cancelled)
+            .error(Some(format!(
+                "Cancelled because #{} was closed.",
+                change.thread().number
+            )))
+            .updated_at(Timestamp::now())
+            .exec(&mut tx)
+            .await?;
+    }
     if let Change::Comment {
         thread, comment, ..
     } = &change
