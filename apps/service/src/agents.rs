@@ -61,7 +61,7 @@ impl Pool {
         Pool {
             instance: format!("{host}-{}", &token()[..8]),
             workers: number("WORKERS", 2) as usize,
-            lease: Duration::from_secs(number("LEASE_SECONDS", 60)),
+            lease: Duration::from_secs(number("LEASE_SECONDS", 600)),
             poll: Duration::from_millis(number("POLL_MS", 1000)),
             busy: Mutex::default(),
             wake: Notify::new(),
@@ -233,6 +233,12 @@ impl Agents {
         self.pool.wake.notify_one();
     }
 
+    pub async fn heartbeat(&self, token: &str) -> bool {
+        database::heartbeat(&self.db, token, self.lease_until())
+            .await
+            .unwrap_or(false)
+    }
+
     fn lease_until(&self) -> Timestamp {
         Timestamp::now() + self.pool.lease
     }
@@ -256,7 +262,6 @@ impl Agents {
             .seen_at(Timestamp::now())
             .exec(&mut db)
             .await?;
-        database::renew(&self.db, &self.pool.instance, self.lease_until()).await?;
         let now = Timestamp::now();
         let mut waiting: Vec<Thread> = Thread::all()
             .exec(&mut db)
@@ -275,7 +280,9 @@ impl Agents {
             let thread = Thread::get_by_id(&mut db, id).await?;
             let mine = thread.lease_owner.as_deref() == Some(self.pool.instance.as_str());
             let stopped = !matches!(thread.state, ThreadState::Running | ThreadState::Queued);
-            if (stopped || (thread.state == ThreadState::Running && !mine))
+            let lapsed = thread.state == ThreadState::Running
+                && thread.lease_until.is_none_or(|until| until < now);
+            if (stopped || lapsed || (thread.state == ThreadState::Running && !mine))
                 && let Some(handle) = busy.remove(&id)
             {
                 handle.abort();
@@ -290,6 +297,19 @@ impl Agents {
             if busy.contains_key(&thread.id) {
                 continue;
             }
+            let lapsed = thread.state == ThreadState::Running;
+            if lapsed && thread.expired.as_deref() == Some(thread.stage.as_str()) {
+                drop(busy);
+                self.crash(
+                    thread.id,
+                    anyhow::anyhow!(
+                        "the {} step stopped making progress twice in a row",
+                        thread.stage
+                    ),
+                )
+                .await;
+                continue;
+            }
             if database::claim(
                 &self.db,
                 thread.id,
@@ -299,6 +319,13 @@ impl Agents {
             )
             .await?
             {
+                if lapsed {
+                    Thread::filter_by_id(thread.id)
+                        .update()
+                        .expired(Some(thread.stage.clone()))
+                        .exec(&mut db)
+                        .await?;
+                }
                 let handle = tokio::spawn(self.clone().drive(thread.id));
                 busy.insert(thread.id, handle.abort_handle());
             }
@@ -315,7 +342,15 @@ impl Agents {
     async fn drive(self, thread: i64) {
         loop {
             let progressed = match self.step(thread).await {
-                Ok(progressed) => progressed,
+                Ok(progressed) => {
+                    let mut db = self.db.clone();
+                    let _ = Thread::filter_by_id(thread)
+                        .update()
+                        .expired(None)
+                        .exec(&mut db)
+                        .await;
+                    progressed
+                }
                 Err(error) => {
                     self.crash(thread, error).await;
                     false
@@ -373,6 +408,7 @@ impl Agents {
         let _ = Thread::filter_by_id(thread)
             .update()
             .state(state)
+            .expired(None)
             .error(Some(format!("{error:#}")))
             .updated_at(Timestamp::now())
             .exec(&mut db)

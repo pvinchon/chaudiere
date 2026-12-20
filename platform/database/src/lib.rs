@@ -57,16 +57,17 @@ pub async fn claim(
     Ok(claimed == 1)
 }
 
-pub async fn renew(db: &Db, owner: &str, until: jiff::Timestamp) -> toasty::Result<()> {
+pub async fn heartbeat(db: &Db, token: &str, until: jiff::Timestamp) -> toasty::Result<bool> {
     let mut db = db.clone();
-    toasty::sql::statement(
-        "UPDATE threads SET lease_until = $1 WHERE lease_owner = $2 AND state = 'running'",
+    let renewed = toasty::sql::statement(
+        "UPDATE threads SET lease_until = $1 WHERE token = $2 AND state = 'running' AND lease_until >= $3",
     )
     .bind(until)
-    .bind(owner.to_owned())
+    .bind(token.to_owned())
+    .bind(jiff::Timestamp::now())
     .exec(&mut db)
     .await?;
-    Ok(())
+    Ok(renewed == 1)
 }
 
 pub async fn release(db: &Db, owner: &str) -> toasty::Result<()> {

@@ -514,6 +514,7 @@ impl Agents {
     ) -> anyhow::Result<()> {
         let mut db = self.db.clone();
         let thread = Thread::get_by_id(&mut db, context.thread.id).await?;
+        self.heartbeat(&thread.token).await;
         match thread.pull {
             Some(_) => {}
             None => {

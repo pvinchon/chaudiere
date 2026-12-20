@@ -2,6 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 const arg = (name) => {
@@ -91,9 +92,31 @@ function build(role, files) {
   return { done: true, summary: scripted.summary ?? `The fake ${role} wrote ${Object.keys(scripted.files ?? files).join(", ")}.` };
 }
 
+const ask = () =>
+  fetch(`${process.env.ANTHROPIC_BASE_URL}/v1/messages`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-api-key": process.env.ANTHROPIC_API_KEY,
+      "x-fake-agent-token": process.env.ANTHROPIC_API_KEY,
+    },
+    body: JSON.stringify({ model }),
+  });
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 const slow = script.slow?.[agent];
 if (slow && process.env.ANTHROPIC_BASE_URL?.includes(`:${slow.port}/`)) {
-  await new Promise((resolve) => setTimeout(resolve, slow.ms));
+  for (const until = Date.now() + slow.ms; Date.now() < until; ) {
+    await sleep(Math.min(500, until - Date.now()));
+    await ask().catch(() => {});
+  }
+}
+const hang = script.hang?.[agent];
+if (hang) {
+  const runs = join(tmpdir(), `fake-agent-hangs-${hang.key}`);
+  const count = existsSync(runs) ? Number(readFileSync(runs, "utf8")) : 0;
+  writeFileSync(runs, String(count + 1));
+  if (count < hang.times) await sleep(10 * 60_000);
 }
 if (script.delay) await new Promise((resolve) => setTimeout(resolve, script.delay));
 

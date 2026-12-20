@@ -38,6 +38,8 @@ pub struct Thread {
 
     pub summary: Option<String>,
 
+    pub expired: Option<String>,
+
     #[index]
     pub lease_owner: Option<String>,
 

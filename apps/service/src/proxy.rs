@@ -52,7 +52,7 @@ async fn forward(cx: &Cx, body: Bytes) -> Result<Response> {
         .unwrap_or_default()
         .to_owned();
     let running = !token.is_empty()
-        && Thread::filter_by_token(token)
+        && Thread::filter_by_token(token.clone())
             .exec(&mut crate::db(cx))
             .await?
             .iter()
@@ -60,6 +60,7 @@ async fn forward(cx: &Cx, body: Bytes) -> Result<Response> {
     if !running {
         return Err(unauthorized().into());
     }
+    context::<crate::agents::Agents>(cx).heartbeat(&token).await;
     let upstream = context::<Upstream>(cx);
     let path = uri(cx)
         .path_and_query()
