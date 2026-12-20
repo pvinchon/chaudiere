@@ -6,7 +6,7 @@ use toasty::Executor;
 use crate::agents::{self, Agents};
 
 pub enum Receipt {
-    Stored { kick: Option<i64> },
+    Stored { kick: Vec<i64> },
     Duplicate,
 }
 
@@ -100,6 +100,31 @@ pub async fn incoming(
     Ok(Some(Incoming { mention, writer }))
 }
 
+async fn queue_rebases(
+    db: &mut impl Executor,
+    prefix: &str,
+    except: Option<i64>,
+) -> toasty::Result<Vec<i64>> {
+    let mut queued = Vec::new();
+    for task in Task::all().exec(db).await? {
+        if task.thread_id.starts_with(prefix)
+            && Some(task.id) != except
+            && task.state == TaskState::WaitingOnUser
+            && task.stage == agents::MERGE
+        {
+            Task::filter_by_id(task.id)
+                .update()
+                .state(TaskState::Queued)
+                .stage(agents::REBASER)
+                .updated_at(Timestamp::now())
+                .exec(db)
+                .await?;
+            queued.push(task.id);
+        }
+    }
+    Ok(queued)
+}
+
 async fn task_of(db: &mut impl Executor, thread: &ThreadSnapshot) -> toasty::Result<Option<Task>> {
     if let Some(task) = Task::filter_by_thread_id(thread.id())
         .first()
@@ -138,7 +163,10 @@ pub async fn receive_ci(db: &Db, delivery_id: &str, ci: CiResult) -> toasty::Res
         .await?
         .into_iter()
         .find(|task| task.thread_id.starts_with(&prefix));
-    let mut kick = None;
+    let mut kick = Vec::new();
+    if task.is_none() {
+        kick = queue_rebases(&mut tx, &prefix, None).await?;
+    }
     if let Some(task) =
         task.filter(|task| task.state == TaskState::WaitingOnUser && task.stage == agents::MERGE)
     {
@@ -153,7 +181,7 @@ pub async fn receive_ci(db: &Db, delivery_id: &str, ci: CiResult) -> toasty::Res
                 .stage(agents::CI_FIXER)
                 .exec(&mut tx)
                 .await?;
-            kick = Some(task.id);
+            kick.push(task.id);
         }
     }
     tx.commit().await?;
@@ -183,7 +211,7 @@ pub async fn receive(
     }
     let Some(change) = change else {
         tx.commit().await?;
-        return Ok(Receipt::Stored { kick: None });
+        return Ok(Receipt::Stored { kick: Vec::new() });
     };
     store_thread(&mut tx, bot, change.thread()).await?;
     if let Change::Comment {
@@ -264,6 +292,7 @@ pub async fn receive(
             _ => {}
         }
     }
+    let mut kick: Vec<i64> = kick.into_iter().collect();
     if let Some(merged) = merged {
         let prefix = format!("{}#", merged.repo.full_name());
         let task = Task::filter_by_branch(Some(merged.branch))
@@ -271,6 +300,7 @@ pub async fn receive(
             .await?
             .into_iter()
             .find(|task| task.thread_id.starts_with(&prefix));
+        kick.extend(queue_rebases(&mut tx, &prefix, task.as_ref().map(|task| task.id)).await?);
         if let Some(task) = task {
             let on_their_pull = task.thread_id == format!("{prefix}{}", merged.number);
             let update = Task::filter_by_id(task.id)
@@ -284,7 +314,7 @@ pub async fn receive(
                     .stage(agents::PLANNER)
                     .exec(&mut tx)
                     .await?;
-                kick = Some(task.id);
+                kick.push(task.id);
             }
         }
     }

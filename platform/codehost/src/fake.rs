@@ -150,6 +150,29 @@ impl Fake {
         Ok(self.open_pull(repo, head, "main", title, ""))
     }
 
+    pub fn push(
+        &self,
+        repo: &Repo,
+        branch: &str,
+        files: &[(String, String)],
+    ) -> anyhow::Result<()> {
+        let remote = self.remote(repo);
+        let draft = self.root.join("drafts").join(&repo.owner).join("push");
+        let url = remote.to_string_lossy().into_owned();
+        std::fs::create_dir_all(&draft)?;
+        git(&draft, &["clone", "-q", "-b", branch, &url, "."])?;
+        for (path, content) in files {
+            let file = draft.join(path);
+            std::fs::create_dir_all(file.parent().context("a path has no folder")?)?;
+            std::fs::write(file, content)?;
+        }
+        git(&draft, &["add", "-A"])?;
+        git(&draft, &["commit", "-q", "-m", "Someone else's change"])?;
+        git(&draft, &["push", "-q", "origin", branch])?;
+        std::fs::remove_dir_all(&draft)?;
+        Ok(())
+    }
+
     pub fn pull_head(&self, repo: &Repo, number: u64) -> anyhow::Result<String> {
         self.pulls()
             .into_iter()

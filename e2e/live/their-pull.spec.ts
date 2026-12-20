@@ -1,17 +1,17 @@
 import { expect, test } from "@playwright/test";
 import { putFiles } from "./app.ts";
-import { branchWithFile, commentOn, createRepo, deleteRepo, openPull, pullCommits } from "./github.ts";
+import { branchWithFile, commentOn, createRepo, deleteRepo, openPull, pullCommits, putOnBranch } from "./github.ts";
 import { repoName } from "./run.ts";
 import { settled } from "./tasks.ts";
 import { liveService } from "./tunnel.ts";
 
-test("asked on a human's PR, Claude's commits go on top of theirs without rewriting them", async ({ page }) => {
+test("asked on a human's PR, Claude's commits go on top of theirs, and main is merged in when it conflicts, without rewriting them", async ({ page }) => {
   test.setTimeout(30 * 60_000);
   const org = process.env.TEST_ORG;
   const bot = process.env.GITHUB_APP_SLUG;
   const repo = repoName("theirs");
   await createRepo(repo);
-  await putFiles(repo, { "mise.toml": "[tools]\n", ".github/workflows/ci.yml": "name: CI\non: workflow_dispatch\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: \"true\"\n" });
+  await putFiles(repo, { "mise.toml": "[tools]\n", ".github/workflows/ci.yml": "name: CI\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: \"true\"\n" });
   const theirs = await branchWithFile(repo, "their-greeting", "greet.sh", '#!/bin/sh\necho "Hi"\n');
   const pull = await openPull(repo, "their-greeting", "Add a greeting script");
   const { service, stop } = await liveService({
@@ -36,6 +36,14 @@ test("asked on a human's PR, Claude's commits go on top of theirs without rewrit
     expect(listed[0].sha).toBe(theirs);
     expect(listed.length).toBeGreaterThanOrEqual(3);
     expect(listed.at(-1)?.commit.message).toBe(`Implement #${pull.number}`);
+    await page.goto(`${pull.html_url}/commits`);
+
+    await putOnBranch(repo, "main", "greet.sh", '#!/bin/sh\necho "Hello from main"\n', "Someone else's greeting");
+    await expect(async () => {
+      const after = await pullCommits(repo, pull.number);
+      expect(after.at(-1)?.commit.message).toMatch(/^Merge /);
+      expect(after[0].sha).toBe(theirs);
+    }).toPass({ timeout: 20 * 60_000, intervals: [15_000] });
     await page.goto(`${pull.html_url}/commits`);
   } finally {
     await stop();

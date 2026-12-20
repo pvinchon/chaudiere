@@ -57,7 +57,7 @@ async fn github(cx: &Cx, body: Bytes) -> Result<&'static str> {
     };
     match receipt {
         Receipt::Stored { kick } => {
-            if let Some(task) = kick {
+            for task in kick {
                 agents.kick(task).await;
             }
             Ok("stored")

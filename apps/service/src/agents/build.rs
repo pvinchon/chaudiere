@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 use super::{
     Agents, Built, CI_FIXER, Decision, IMPLEMENTATION_REVIEWER, IMPLEMENTER, MERGE, PLANNER,
-    TEST_REVIEWER, TESTER, Work, plan_of, run,
+    REBASER, TEST_REVIEWER, TESTER, Work, plan_of, run,
 };
 
 const DIFF_LIMIT: usize = 60_000;
@@ -102,6 +102,17 @@ impl Agents {
             std::fs::create_dir_all(&work)?;
             self.git(&work, &["clone", "-q", &url, "."]).await?;
         }
+        self.git(&work, &["config", "user.name", &self.bot_login()])
+            .await?;
+        self.git(
+            &work,
+            &[
+                "config",
+                "user.email",
+                &format!("{}@users.noreply.github.com", self.bot_login()),
+            ],
+        )
+        .await?;
         let local = format!("refs/heads/{branch}");
         let remote = format!("refs/remotes/origin/{branch}");
         let start = if self.verify(&work, &remote).await {
@@ -379,6 +390,77 @@ impl Agents {
             .exec(&mut db)
             .await?;
         Ok(())
+    }
+
+    pub(super) async fn rebase(&self, context: &Work<'_>) -> anyhow::Result<()> {
+        let task = context.task;
+        let checkout = self.checkout(context).await?;
+        let work = &checkout.work;
+        let base = format!("origin/{}", checkout.base);
+        let pushed = self.git(work, &["rev-parse", "HEAD"]).await?;
+        let clean = self
+            .git(work, &["merge-tree", "--write-tree", &base, "HEAD"])
+            .await
+            .is_ok();
+        if clean {
+            return self
+                .set(task.id, TaskState::WaitingOnUser, Some(MERGE))
+                .await;
+        }
+        let own = context.thread.kind == ThreadKind::Issue;
+        let command = if own {
+            format!("git rebase {base}")
+        } else {
+            format!("git merge --no-edit {base}")
+        };
+        let request = format!(
+            "The pull request no longer merges cleanly with {base}. Run `{command}` in the checkout, resolve every conflict keeping the intent of both sides, run the tests, and finish it. Do not push."
+        );
+        let tooled = Work {
+            path: Some(self.toolchain(work).await?),
+            ..context.clone()
+        };
+        let built: Built = self.converse(&tooled, REBASER, Some(request)).await?;
+        let git_dir = work.join(".git");
+        let unfinished = ["rebase-merge", "rebase-apply", "MERGE_HEAD"]
+            .iter()
+            .any(|marker| git_dir.join(marker).exists());
+        let based = self.ancestor(work, &base, "HEAD").await;
+        let kept = own || self.ancestor(work, &pushed, "HEAD").await;
+        if !built.done || unfinished || !based || !kept {
+            let problem = if built.done {
+                "the rebaser left the branch in a state I cannot push safely".to_owned()
+            } else {
+                built.problem
+            };
+            self.git(work, &["rebase", "--abort"]).await.ok();
+            self.git(work, &["merge", "--abort"]).await.ok();
+            self.git(work, &["reset", "-q", "--hard", &pushed]).await?;
+            return self.blocked(context, &problem, &[]).await;
+        }
+        if own {
+            let lease = format!("--force-with-lease={}:{pushed}", checkout.branch);
+            self.git(work, &["push", "-q", &lease, "origin", &checkout.branch])
+                .await?;
+        } else {
+            self.git(work, &["push", "-q", "origin", &checkout.branch])
+                .await?;
+        }
+        let how = if own { "Rebased" } else { "Merged" };
+        self.progress(
+            context,
+            &checkout,
+            &format!("**{how} on {}**: {}", checkout.base, built.summary),
+        )
+        .await?;
+        self.set(task.id, TaskState::WaitingOnUser, Some(MERGE))
+            .await
+    }
+
+    async fn ancestor(&self, work: &Path, older: &str, newer: &str) -> bool {
+        self.git(work, &["merge-base", "--is-ancestor", older, newer])
+            .await
+            .is_ok()
     }
 
     async fn escalate(

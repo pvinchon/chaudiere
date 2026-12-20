@@ -63,3 +63,22 @@ export function sha(service: Service, revision: string, owner = "acme", name = "
   const remote = join(service.data, "fake-remotes", owner, `${name}.git`);
   return execFileSync("git", ["-C", remote, "rev-parse", revision], { encoding: "utf8" }).trim();
 }
+
+export async function push(service: Service, branch: string, files: Record<string, string>) {
+  const response = await fetch(`${service.url}/_fake/push`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ owner: "acme", name: "app", branch, files }),
+  });
+  if (!response.ok) throw new Error(`pushing failed: ${response.status} ${await response.text()}`);
+}
+
+export function isAncestor(service: Service, older: string, newer: string, owner = "acme", name = "app") {
+  const remote = join(service.data, "fake-remotes", owner, `${name}.git`);
+  try {
+    execFileSync("git", ["-C", remote, "merge-base", "--is-ancestor", older, newer], { stdio: "pipe" });
+    return true;
+  } catch {
+    return false;
+  }
+}

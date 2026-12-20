@@ -20,6 +20,7 @@ pub const IMPLEMENTER: &str = "implementer";
 pub const MERGE: &str = "merge";
 pub const CI_FIXER: &str = "ci_fixer";
 pub const PLANNER: &str = "planner";
+pub const REBASER: &str = "rebaser";
 pub const TEST_REVIEWER: &str = "test_reviewer";
 pub const IMPLEMENTATION_REVIEWER: &str = "implementation_reviewer";
 
@@ -269,6 +270,7 @@ impl Agents {
                     | IMPLEMENTATION_REVIEWER
                     | CI_FIXER
                     | PLANNER
+                    | REBASER
             )
         {
             return Ok(false);
@@ -358,6 +360,7 @@ impl Agents {
             }
             TESTER | IMPLEMENTER | CI_FIXER => self.build(&context, &task.stage).await?,
             PLANNER => self.plan_next(&context).await?,
+            REBASER => self.rebase(&context).await?,
             reviewer => self.review(&context, reviewer).await?,
         }
         Ok(true)
@@ -533,7 +536,7 @@ impl Agents {
         }
         if matches!(
             agent,
-            TESTER | IMPLEMENTER | TEST_REVIEWER | IMPLEMENTATION_REVIEWER | CI_FIXER
+            TESTER | IMPLEMENTER | TEST_REVIEWER | IMPLEMENTATION_REVIEWER | CI_FIXER | REBASER
         ) {
             command.args(["--permission-mode", "bypassPermissions"]);
         }

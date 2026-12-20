@@ -58,6 +58,27 @@ async fn seed_pull(cx: &Cx, Json(seed): Json<SeedPull>) -> Result<Json<u64>> {
 }
 
 #[derive(Deserialize)]
+struct Push {
+    owner: String,
+    name: String,
+    branch: String,
+    files: std::collections::BTreeMap<String, String>,
+}
+
+#[route(POST "/_fake/push")]
+async fn push(cx: &Cx, Json(push): Json<Push>) -> Result<&'static str> {
+    let repo = Repo {
+        owner: push.owner,
+        name: push.name,
+    };
+    let files: Vec<(String, String)> = push.files.into_iter().collect();
+    fake(cx)?
+        .push(&repo, &push.branch, &files)
+        .map_err(topcoat::Error::from_anyhow)?;
+    Ok("pushed")
+}
+
+#[derive(Deserialize)]
 struct Merge {
     owner: String,
     name: String,

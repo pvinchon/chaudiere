@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -59,6 +60,14 @@ const answers = {
     const log = prompt.match(/CI failed on this branch\. The failing logs:\n\n```\n([^\n]*)/)?.[1] ?? "no logs";
     const fixed = build("ci_fixer", { [`src/ci-fix-${turn}.txt`]: "fixed\n" });
     return fixed.done ? { ...fixed, summary: `The logs said: ${log}` } : fixed;
+  },
+  rebaser: () => {
+    const command = prompt.match(/Run `(git [^`]+)`/)?.[1];
+    if (!command) return { done: false, problem: "no command to run" };
+    const strategy = command.startsWith("git rebase") ? "-X theirs" : "-X ours";
+    const [, verb, ...rest] = command.split(" ");
+    execFileSync("git", [verb, ...strategy.split(" "), ...rest], { stdio: "pipe" });
+    return { done: true, summary: `Ran ${command}, keeping this branch's side of each conflict.` };
   },
   planner: () => {
     const parts = Number(prompt.match(/The agreed plan has (\d+) pull requests/)?.[1] ?? 1);

@@ -9,6 +9,7 @@ paths:
   - "prompts/implementation_reviewer.md"
   - "prompts/ci_fixer.md"
   - "prompts/planner.md"
+  - "prompts/rebaser.md"
   - "e2e/support/fake-host.ts"
   - "e2e/tests/build.spec.ts"
   - "e2e/tests/review.spec.ts"
@@ -16,6 +17,7 @@ paths:
   - "e2e/tests/merge.spec.ts"
   - "e2e/tests/steering.spec.ts"
   - "e2e/tests/their-pull.spec.ts"
+  - "e2e/tests/rebase.spec.ts"
 ---
 
 # Building to a PR
@@ -28,6 +30,7 @@ paths:
 - Work ships as one PR unless the interviewer answers `start` with a `plan` of several parts, stored on the task and shown on the dashboard. Every agent is told the plan and the current part. PRs say `Part of #n` and are titled `(part k of m)` when there is a plan; part k > 1 works on `chaudiere/<n>-<k>`, cut from the default branch after the previous part merged.
 - A merged PR (`pull_request` closed with `merged`) runs the planner on its task. `done` closes the issue and finishes the task; otherwise the next part starts at the tester, appending the planner's `next` to the plan when it goes past the end.
 - Asked on someone else's PR, the task belongs to that PR: its first step takes the PR's head branch as the task's branch and the PR as its pull, so the agents' commits go on top of the author's, pushed without force, and progress is posted there. A checkout always starts from the remote branch when there is one. When that PR is merged the task is done; the planner only runs for the bot's own PRs. CI on a PR with no task is never touched.
+- A base branch counts as moved when a PR merges in the repo or CI completes on a branch no task owns (the App gets no push events). Then every task in that repo waiting to be merged runs the rebaser stage: if its branch still merges cleanly (`git merge-tree`) nothing happens; otherwise the rebaser agent runs `git rebase` on the bot's own PR or `git merge` of the base into someone else's. The service only pushes a finished result that contains the base, and on someone else's PR still contains everything already pushed; its own PR is pushed with `--force-with-lease`, theirs never with force.
 - An agent that answers `done: false`, or a build step that changes nothing, blocks the task with a comment giving the agent's problem, the repo health checks that fail and how to fix them. A mention on a blocked or crashed task retries its stage.
 - Errors from git are stored with any `x-access-token` in them redacted.
 - The fake code host keeps real bare git repos under `DATA_DIR/fake-remotes` and records pull requests in memory (`GET /_fake/pulls`). Every e2e test gets a healthy `acme/app` seeded by default; `test.use({ repoPaths })` seeds something else.

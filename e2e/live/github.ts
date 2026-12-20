@@ -91,3 +91,15 @@ export async function branchWithFile(repo: string, branch: string, path: string,
 export async function openPull(repo: string, head: string, title: string, body = ""): Promise<{ number: number; html_url: string }> {
   return (await call("POST", `/repos/${org()}/${repo}/pulls`, { head, base: "main", title, body })).json();
 }
+
+export async function putOnBranch(repo: string, branch: string, path: string, content: string, message: string) {
+  const current = await call("GET", `/repos/${org()}/${repo}/contents/${path}?ref=${branch}`);
+  const existing = current.ok ? (await current.json()).sha : undefined;
+  const put = await call("PUT", `/repos/${org()}/${repo}/contents/${path}`, {
+    message,
+    content: Buffer.from(content).toString("base64"),
+    branch,
+    sha: existing,
+  });
+  if (!put.ok) throw new Error(`committing ${path} failed: ${put.status} ${await put.text()}`);
+}
