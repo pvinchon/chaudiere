@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { putFiles } from "./app.ts";
-import { commentOn, comments, createRepo, deleteRepo, openIssue, pullCommits, pulls } from "./github.ts";
+import { checkConclusions, commentOn, comments, createRepo, deleteRepo, openIssue, pullCommits, pulls } from "./github.ts";
 import { repoName } from "./run.ts";
 import { settled } from "./tasks.ts";
 import { liveService } from "./tunnel.ts";
@@ -54,13 +54,12 @@ test("CI failing on the bot's PR is fixed from the GitHub Actions logs until it 
     const progress = (await comments(repo, pull.number)).filter((c) => c.user.login === `${bot}[bot]`);
     expect(progress.at(-1)?.body).toMatch(/^\*\*CI fix\*\*/);
 
-    await page.goto(`${pull.html_url}/checks`);
     await expect(async () => {
-      await page.reload();
-      await expect(page.getByText("All checks have passed").or(page.getByText(/successful checks?/))).toBeVisible({
-        timeout: 2_000,
-      });
+      const conclusions = await checkConclusions(repo, pull.head.ref);
+      expect(conclusions.length).toBeGreaterThan(0);
+      expect(conclusions.every((conclusion) => conclusion === "success")).toBe(true);
     }).toPass({ timeout: 10 * 60_000, intervals: [15_000] });
+    await page.goto(`${pull.html_url}/checks`);
     await page.goto(pull.html_url);
   } finally {
     await stop();

@@ -68,6 +68,11 @@ export async function pullCommits(repo: string, number: number): Promise<{ sha: 
   return (await call("GET", `/repos/${org()}/${repo}/pulls/${number}/commits`)).json();
 }
 
+export async function checkConclusions(repo: string, ref: string): Promise<(string | null)[]> {
+  const { check_runs } = await (await call("GET", `/repos/${org()}/${repo}/commits/${ref}/check-runs`)).json();
+  return check_runs.map((run: { conclusion: string | null }) => run.conclusion);
+}
+
 export async function mergePull(repo: string, number: number) {
   const response = await call("PUT", `/repos/${org()}/${repo}/pulls/${number}/merge`, { merge_method: "squash" });
   if (!response.ok) throw new Error(`merging failed: ${response.status} ${await response.text()}`);
