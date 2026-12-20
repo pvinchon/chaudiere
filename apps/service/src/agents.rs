@@ -137,8 +137,12 @@ enum InterviewAction {
 struct Interview {
     action: InterviewAction,
     comment: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_empty")]
     plan: Vec<String>,
+}
+
+fn null_as_empty<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Vec<String>, D::Error> {
+    Ok(Option::<Vec<String>>::deserialize(from)?.unwrap_or_default())
 }
 
 #[derive(Deserialize)]
@@ -834,7 +838,18 @@ pub fn repo_of(issue: &Issue) -> anyhow::Result<Repo> {
 
 #[cfg(test)]
 mod tests {
-    use super::redact;
+    use super::{Interview, redact};
+
+    #[test]
+    fn a_null_or_missing_plan_is_no_plan() {
+        for answer in [
+            r#"{"action": "start", "comment": "Go", "plan": null}"#,
+            r#"{"action": "start", "comment": "Go"}"#,
+        ] {
+            let interview: Interview = serde_json::from_str(answer).unwrap();
+            assert!(interview.plan.is_empty());
+        }
+    }
 
     #[test]
     fn tokens_in_urls_are_redacted() {
