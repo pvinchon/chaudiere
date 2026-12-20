@@ -30,10 +30,14 @@ async fn main() {
         "webhooks on http://{}",
         webhook_listener.local_addr().unwrap()
     );
+    let data = std::env::var("DATA_DIR").map_or_else(
+        |_| std::env::temp_dir().join(format!("chaudiere-{}", std::process::id())),
+        PathBuf::from,
+    );
     let (code_host, fake) = match required("CODE_HOST").as_str() {
         "github" => (CodeHost::GitHub(github()), None),
         "fake" => {
-            let fake = Fake::default();
+            let fake = Fake::new(data.join("fake-remotes"));
             (CodeHost::Fake(fake.clone()), Some(fake))
         }
         other => panic!("CODE_HOST must be github or fake, not {other}"),
@@ -49,10 +53,7 @@ async fn main() {
             |_| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../prompts")),
             PathBuf::from,
         ),
-        data: std::env::var("DATA_DIR").map_or_else(
-            |_| std::env::temp_dir().join(format!("chaudiere-{}", std::process::id())),
-            PathBuf::from,
-        ),
+        data,
         running: Default::default(),
     };
     let secret = webhooks::WebhookSecret(required("GITHUB_WEBHOOK_SECRET"));

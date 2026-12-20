@@ -4,7 +4,7 @@ use jsonwebtoken::EncodingKey;
 use octocrab::{Octocrab, models::AppId};
 use serde::Deserialize;
 
-use crate::{Posted, Repo};
+use crate::{Posted, Pull, Repo};
 
 #[derive(Clone)]
 pub struct GitHub {
@@ -42,6 +42,17 @@ struct Tree {
 #[derive(Deserialize)]
 struct Created {
     id: u64,
+    html_url: String,
+}
+
+#[derive(Deserialize)]
+struct RepoInfo {
+    default_branch: String,
+}
+
+#[derive(Deserialize)]
+struct OpenedPull {
+    number: u64,
     html_url: String,
 }
 
@@ -114,6 +125,35 @@ impl GitHub {
             }
             Err(error) => Err(error.into()),
         }
+    }
+
+    pub async fn default_branch(&self, repo: &Repo) -> anyhow::Result<String> {
+        let client = self.installation_for(repo).await?;
+        let info: RepoInfo = client
+            .get(format!("/repos/{}/{}", repo.owner, repo.name), None::<&()>)
+            .await?;
+        Ok(info.default_branch)
+    }
+
+    pub async fn open_pull(
+        &self,
+        repo: &Repo,
+        head: &str,
+        base: &str,
+        title: &str,
+        body: &str,
+    ) -> anyhow::Result<Pull> {
+        let client = self.installation_for(repo).await?;
+        let opened: OpenedPull = client
+            .post(
+                format!("/repos/{}/{}/pulls", repo.owner, repo.name),
+                Some(&serde_json::json!({ "title": title, "head": head, "base": base, "body": body })),
+            )
+            .await?;
+        Ok(Pull {
+            number: opened.number,
+            url: opened.html_url,
+        })
     }
 
     pub async fn repo_token(&self, repo: &Repo) -> anyhow::Result<String> {

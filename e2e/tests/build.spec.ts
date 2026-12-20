@@ -1,0 +1,39 @@
+import { expect, test } from "../support/fixtures.ts";
+import { commits, files, pulls } from "../support/fake-host.ts";
+import { issueOpened } from "../support/github-payloads.ts";
+import { botComments, script, send, task, thread, waitForState } from "../support/tasks.ts";
+
+test("after the interview a PR is opened with test and implementation commits and progress", async ({ page, service }) => {
+  await send(service, issueOpened(1, "Add the feature", "@chaudiere-bot add the feature file"));
+  await waitForState(page, service, 1, "waiting_on_user", "merge");
+
+  const [pull] = await pulls(service);
+  expect(pull).toMatchObject({ head: "chaudiere/1", base: "main", title: "Add the feature" });
+  expect(commits(service, "main..chaudiere/1")).toEqual(["Implement #1", "Add tests for #1"]);
+  expect(files(service, "chaudiere/1")).toEqual(expect.arrayContaining(["tests/feature.test.sh", "src/feature.txt"]));
+
+  await expect(task(page, 1).locator("[data-pull]")).toHaveText(`PR #${pull.number}`);
+  await expect(thread(page, 1).locator("[data-step]")).toHaveText(["screener", "interviewer", "tester", "implementer"]);
+  await expect(botComments(page, 1).last()).toContainText(`pull/${pull.number}`);
+  await expect(botComments(page, pull.number)).toContainText([
+    "**Tests**: The fake tester wrote tests/feature.test.sh.",
+    "**Implementation**: The fake implementer wrote src/feature.txt.",
+  ]);
+});
+
+test.describe("in a bare repo", () => {
+  test.use({ repoPaths: ["README.md"] });
+
+test("a repo the bot cannot work in gets a comment saying what is missing and how to fix it", async ({ page, service }) => {
+  const stuck = script({ tester: [{ done: false, problem: "there is no way to run tests in this repo" }] });
+  await send(service, issueOpened(1, "Add the feature", `@chaudiere-bot add the feature file${stuck}`));
+  await waitForState(page, service, 1, "blocked", "tester");
+
+  const comment = botComments(page, 1).last();
+  await expect(comment).toContainText("there is no way to run tests in this repo");
+  await expect(comment).toContainText("**mise config**: expected a mise.toml at the root");
+  await expect(comment).toContainText("**CI**: expected a GitHub Actions workflow");
+  await expect(comment).toContainText("mention me here and I will try again");
+  expect(await pulls(service)).toEqual([]);
+});
+});

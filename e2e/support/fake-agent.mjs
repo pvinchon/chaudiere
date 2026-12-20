@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 const arg = (name) => {
   const at = process.argv.indexOf(name);
@@ -53,7 +53,19 @@ const answers = {
     const scripted = script.interviewer?.[turn - 1] ?? { action: "start", comment: "Clear enough, starting." };
     return { ...scripted, comment: `${scripted.comment}\n\n${diagnostics}` };
   },
+  tester: () => build("tester", { "tests/feature.test.sh": "grep -q feature src/feature.txt\n" }),
+  implementer: () => build("implementer", { "src/feature.txt": "feature\n" }),
 };
+
+function build(role, files) {
+  const scripted = script[role]?.[turn - 1] ?? {};
+  if (scripted.done === false) return scripted;
+  for (const [path, content] of Object.entries(scripted.files ?? files)) {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, content);
+  }
+  return { done: true, summary: scripted.summary ?? `The fake ${role} wrote ${Object.keys(scripted.files ?? files).join(", ")}.` };
+}
 
 const answer = answers[agent]?.();
 if (!answer) {

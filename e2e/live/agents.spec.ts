@@ -33,10 +33,14 @@ test("mentioning the bot on GitHub gets the interviewer's reply from Claude, on 
   });
   try {
     const issue = await openIssue(repo, "Add a greeting page", `@${bot} we need a page that says hello. Thoughts?`);
-    await settledTask(page, service.url, repo, issue.number, ["waiting_on_user", "queued"]);
-    const replies = await botReplies(repo, issue.number);
-    expect(replies).toHaveLength(1);
-    expect(replies[0].body.length).toBeGreaterThan(20);
+    await expect(async () => {
+      expect((await botReplies(repo, issue.number)).length).toBeGreaterThanOrEqual(1);
+    }).toPass({ timeout: 5 * 60_000, intervals: [5_000] });
+    const [reply] = await botReplies(repo, issue.number);
+    expect(reply.body.length).toBeGreaterThan(20);
+    await page.goto(`${service.url}/threads`);
+    const task = page.locator(`[data-thread="${org}/${repo}#${issue.number}"]`).locator("[data-task]");
+    expect(await task.getAttribute("data-state"), `${await task.getAttribute("title")}`).not.toBe("crashed");
     await page.goto(`https://github.com/${org}/${repo}/issues/${issue.number}`);
   } finally {
     await stop();

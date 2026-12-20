@@ -1,21 +1,93 @@
-use std::sync::{Arc, Mutex};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+    sync::{Arc, Mutex},
+};
 
-use crate::{Posted, Repo};
+use anyhow::{Context, bail};
+use serde::Serialize;
+
+use crate::{Posted, Pull, Repo};
 
 struct SeededRepo {
     repo: Repo,
     paths: Vec<String>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Serialize)]
+pub struct FakePull {
+    pub repo: String,
+    pub number: u64,
+    pub head: String,
+    pub base: String,
+    pub title: String,
+    pub body: String,
+}
+
+#[derive(Clone)]
 pub struct Fake {
+    root: PathBuf,
     repos: Arc<Mutex<Vec<SeededRepo>>>,
     comments: Arc<Mutex<Vec<String>>>,
+    pulls: Arc<Mutex<Vec<FakePull>>>,
+}
+
+const FIRST_PULL: u64 = 1000;
+
+fn git(dir: &Path, args: &[&str]) -> anyhow::Result<()> {
+    let output = Command::new("git")
+        .current_dir(dir)
+        .args(["-c", "user.name=fake", "-c", "user.email=fake@fake.invalid"])
+        .args(args)
+        .output()?;
+    if !output.status.success() {
+        bail!(
+            "git {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    Ok(())
 }
 
 impl Fake {
-    pub fn seed_repo(&self, repo: Repo, paths: Vec<String>) {
+    pub fn new(root: PathBuf) -> Self {
+        Self {
+            root,
+            repos: Default::default(),
+            comments: Default::default(),
+            pulls: Default::default(),
+        }
+    }
+
+    fn remote(&self, repo: &Repo) -> PathBuf {
+        self.root
+            .join(&repo.owner)
+            .join(format!("{}.git", repo.name))
+    }
+
+    pub fn seed_repo(&self, repo: Repo, paths: Vec<String>) -> anyhow::Result<()> {
+        let remote = self.remote(&repo);
+        let draft = self.root.join("drafts").join(&repo.owner).join(&repo.name);
+        std::fs::create_dir_all(&remote)?;
+        std::fs::create_dir_all(&draft)?;
+        git(&remote, &["init", "--bare", "-q", "-b", "main"])?;
+        git(&draft, &["init", "-q", "-b", "main"])?;
+        for path in &paths {
+            let file = draft.join(path);
+            std::fs::create_dir_all(file.parent().context("a path has no folder")?)?;
+            std::fs::write(file, "")?;
+        }
+        git(&draft, &["add", "-A"])?;
+        git(
+            &draft,
+            &["commit", "-q", "--allow-empty", "-m", "Initial commit"],
+        )?;
+        let url = remote.to_string_lossy().into_owned();
+        git(&draft, &["push", "-q", &url, "main"])?;
+        std::fs::remove_dir_all(&draft)?;
         self.repos.lock().unwrap().push(SeededRepo { repo, paths });
+        Ok(())
     }
 
     pub fn repos(&self) -> Vec<Repo> {
@@ -32,6 +104,10 @@ impl Fake {
             .unwrap_or_default()
     }
 
+    pub fn clone_url(&self, repo: &Repo) -> String {
+        format!("file://{}", self.remote(repo).display())
+    }
+
     pub fn comment(&self, repo: &Repo, number: u64, body: &str) -> Posted {
         let mut comments = self.comments.lock().unwrap();
         comments.push(body.to_owned());
@@ -43,5 +119,26 @@ impl Fake {
                 repo.full_name()
             ),
         }
+    }
+
+    pub fn open_pull(&self, repo: &Repo, head: &str, base: &str, title: &str, body: &str) -> Pull {
+        let mut pulls = self.pulls.lock().unwrap();
+        let number = FIRST_PULL + pulls.len() as u64;
+        pulls.push(FakePull {
+            repo: repo.full_name(),
+            number,
+            head: head.to_owned(),
+            base: base.to_owned(),
+            title: title.to_owned(),
+            body: body.to_owned(),
+        });
+        Pull {
+            number,
+            url: format!("https://fake.invalid/{}/pull/{number}", repo.full_name()),
+        }
+    }
+
+    pub fn pulls(&self) -> Vec<FakePull> {
+        self.pulls.lock().unwrap().clone()
     }
 }

@@ -1,0 +1,61 @@
+import { expect, test } from "@playwright/test";
+import { putFiles } from "./app.ts";
+import { commentOn, comments, createRepo, deleteRepo, openIssue, pullCommits, pulls } from "./github.ts";
+import { repoName } from "./run.ts";
+import { settled } from "./tasks.ts";
+import { liveService } from "./tunnel.ts";
+
+const WORKFLOW = `name: CI
+on: workflow_dispatch
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: "true"
+`;
+
+test("Claude writes the tests and the change, and the bot opens a PR with progress comments", async ({ page }) => {
+  test.setTimeout(25 * 60_000);
+  const org = process.env.TEST_ORG;
+  const bot = process.env.GITHUB_APP_SLUG;
+  const repo = repoName("build");
+  await createRepo(repo);
+  await putFiles(repo, { "mise.toml": "[tools]\n", ".github/workflows/ci.yml": WORKFLOW });
+  const { service, stop } = await liveService({
+    AGENT_COMMAND: "claude",
+    ANTHROPIC_UPSTREAM: "https://api.anthropic.com",
+    CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN ?? "",
+  });
+  try {
+    const issue = await openIssue(
+      repo,
+      "Add a hello script",
+      `@${bot} Add an executable shell script \`hello.sh\` at the repo root that prints exactly \`Hello, Chaudiere!\`. Test it with a shell script under \`tests/\`. Nothing else is needed; please go ahead without questions.`,
+    );
+    const thread = `${org}/${repo}#${issue.number}`;
+    for (let answers = 0; answers < 3; answers++) {
+      const task = await settled(page, service.url, thread, (state, stage) => state === "waiting_on_user", 20 * 60_000);
+      if ((await task.getAttribute("data-stage")) === "merge") break;
+      await commentOn(repo, issue.number, "Yes, go ahead exactly as described.");
+      await page.waitForTimeout(10_000);
+    }
+    const task = await settled(page, service.url, thread, (state, stage) => state === "waiting_on_user" && stage === "merge");
+    await expect(task.locator("[data-pull]")).toBeVisible();
+
+    const [pull] = await pulls(repo);
+    expect(pull.head.ref).toBe(`chaudiere/${issue.number}`);
+    const messages = (await pullCommits(repo, pull.number)).map((c) => c.commit.message);
+    expect(messages).toEqual([`Add tests for #${issue.number}`, `Implement #${issue.number}`]);
+    const progress = (await comments(repo, pull.number)).filter((c) => c.user.login === `${bot}[bot]`).map((c) => c.body);
+    expect(progress.some((body) => body.startsWith("**Tests**"))).toBe(true);
+    expect(progress.some((body) => body.startsWith("**Implementation**"))).toBe(true);
+    const onIssue = (await comments(repo, issue.number)).map((c) => c.body);
+    expect(onIssue.some((body) => body.includes(pull.html_url))).toBe(true);
+
+    await page.goto(pull.html_url);
+    await page.goto(`${pull.html_url}/files`);
+  } finally {
+    await stop();
+    await deleteRepo(repo);
+  }
+});

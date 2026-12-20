@@ -178,6 +178,19 @@ pub async fn receive(
                     .await?;
                 kick = Some(task.id);
             }
+            Some(task)
+                if incoming.mention
+                    && matches!(task.state, TaskState::Blocked | TaskState::Crashed) =>
+            {
+                Task::filter_by_id(task.id)
+                    .update()
+                    .state(TaskState::Queued)
+                    .error(None)
+                    .updated_at(now)
+                    .exec(&mut tx)
+                    .await?;
+                kick = Some(task.id);
+            }
             _ => {}
         }
     }

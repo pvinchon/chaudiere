@@ -24,7 +24,8 @@ async fn threads(cx: &Cx) -> Result<impl View> {
     let mut comments = Comment::all().exec(&mut db).await?;
     comments.sort_by_key(|comment| comment.created_at);
     let tasks = Task::all().exec(&mut db).await?;
-    let steps = Step::all().exec(&mut db).await?;
+    let mut steps = Step::all().exec(&mut db).await?;
+    steps.sort_by_key(|step| step.id);
     Ok(view! {
         <main class="mx-auto max-w-4xl px-6 py-10">
             <h1 class="text-2xl font-semibold">"Threads"</h1>
@@ -65,6 +66,21 @@ async fn threads(cx: &Cx) -> Result<impl View> {
                                 >
                                     <span>(task.state.label())</span>
                                     <span class="text-stone-500">(&task.stage)</span>
+                                    if let Some(pull) = task.pull {
+                                        if let Some(pull) = threads
+                                            .iter()
+                                            .find(
+                                                |other| other.repo == thread.repo && other.number == pull,
+                                            ) {
+                                            <a
+                                                class="underline"
+                                                data-pull=(pull.number)
+                                                href=(&pull.url)
+                                            >
+                                                (format!("PR #{}", pull.number))
+                                            </a>
+                                        }
+                                    }
                                     if task.state == TaskState::BlockedByScreener {
                                         <form
                                             method="post"
@@ -76,6 +92,24 @@ async fn threads(cx: &Cx) -> Result<impl View> {
                                 </li>
                             }
                         </ul>
+                        for task in tasks
+                            .iter()
+                            .filter(|task| task.thread_id == thread.id) {
+                            <ol
+                                class="mt-1 flex flex-wrap gap-1 text-xs text-stone-500"
+                            >
+                                for step in steps
+                                    .iter()
+                                    .filter(|step| step.task_id == task.id) {
+                                    <li
+                                        data-step=(&step.agent)
+                                        title=(step.outcome.as_deref().unwrap_or("running"))
+                                    >
+                                        (&step.agent)
+                                    </li>
+                                }
+                            </ol>
+                        }
                         <ul
                             class="mt-2 space-y-1 border-l border-stone-200 pl-4 text-sm"
                         >

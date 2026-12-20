@@ -1,0 +1,28 @@
+import { execFileSync } from "node:child_process";
+import { join } from "node:path";
+import type { Service } from "./service.ts";
+
+export async function seedRepo(service: Service, paths: string[], owner = "acme", name = "app") {
+  const response = await fetch(`${service.url}/_fake/repos`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ owner, name, paths }),
+  });
+  if (!response.ok) throw new Error(`seeding failed: ${response.status} ${await response.text()}`);
+}
+
+export const healthyRepo = ["mise.toml", ".github/workflows/ci.yml", "README.md"];
+
+export async function pulls(service: Service): Promise<{ number: number; head: string; base: string; title: string }[]> {
+  return (await fetch(`${service.url}/_fake/pulls`)).json();
+}
+
+export function commits(service: Service, range: string, owner = "acme", name = "app") {
+  const remote = join(service.data, "fake-remotes", owner, `${name}.git`);
+  return execFileSync("git", ["-C", remote, "log", "--format=%s", range], { encoding: "utf8" }).trim().split("\n");
+}
+
+export function files(service: Service, branch: string, owner = "acme", name = "app") {
+  const remote = join(service.data, "fake-remotes", owner, `${name}.git`);
+  return execFileSync("git", ["-C", remote, "ls-tree", "-r", "--name-only", branch], { encoding: "utf8" }).trim().split("\n");
+}

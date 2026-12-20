@@ -14,6 +14,8 @@ use tokio::sync::Mutex;
 pub const SCREENER: &str = "screener";
 pub const INTERVIEWER: &str = "interviewer";
 pub const TESTER: &str = "tester";
+pub const IMPLEMENTER: &str = "implementer";
+pub const MERGE: &str = "merge";
 
 #[derive(Clone)]
 pub struct Agents {
@@ -104,11 +106,22 @@ fn find(dir: &Path, name: &str) -> Option<PathBuf> {
     None
 }
 
+#[derive(Deserialize)]
+struct Built {
+    done: bool,
+    #[serde(default)]
+    summary: String,
+    #[serde(default)]
+    problem: String,
+}
+
+#[derive(Clone)]
 struct Work<'a> {
     task: &'a Task,
     thread: &'a Thread,
     comments: &'a [Comment],
     repo: Repo,
+    path: Option<String>,
 }
 
 impl Work<'_> {
@@ -218,7 +231,9 @@ impl Agents {
     async fn step(&self, task_id: i64) -> anyhow::Result<bool> {
         let mut db = self.db.clone();
         let task = Task::get_by_id(&mut db, task_id).await?;
-        if task.state != TaskState::Queued || !matches!(task.stage.as_str(), INTERVIEWER) {
+        if task.state != TaskState::Queued
+            || !matches!(task.stage.as_str(), INTERVIEWER | TESTER | IMPLEMENTER)
+        {
             return Ok(false);
         }
         Task::filter_by_id(task_id)
@@ -239,6 +254,7 @@ impl Agents {
             thread: &thread,
             comments: &comments,
             repo: repo_of(&thread)?,
+            path: None,
         };
 
         if !self.screen(&context).await? {
@@ -258,9 +274,206 @@ impl Agents {
                     }
                 }
             }
-            _ => unreachable!(),
+            agent => self.build(&context, agent).await?,
         }
         Ok(true)
+    }
+
+    fn place(&self, thread: &Thread) -> PathBuf {
+        self.data
+            .join(thread.id.replace(|c: char| !c.is_ascii_alphanumeric(), "-"))
+    }
+
+    async fn git(&self, dir: &Path, args: &[&str]) -> anyhow::Result<String> {
+        let name = format!("user.name={}", self.bot_login());
+        let email = format!("user.email={}@users.noreply.github.com", self.bot_login());
+        run(dir, "git", &[&["-c", &name, "-c", &email], args].concat()).await
+    }
+
+    async fn toolchain(&self, work: &Path) -> anyhow::Result<String> {
+        let path = std::env::var("PATH").unwrap_or_default();
+        if !codehost::MISE_CONFIGS
+            .iter()
+            .any(|config| work.join(config).exists())
+        {
+            return Ok(path);
+        }
+        run(work, "mise", &["trust", "--quiet"]).await?;
+        run(work, "mise", &["install", "--quiet"]).await?;
+        let env: std::collections::HashMap<String, String> =
+            serde_json::from_str(&run(work, "mise", &["env", "--json"]).await?)?;
+        Ok(env.get("PATH").cloned().unwrap_or(path))
+    }
+
+    async fn build(&self, context: &Work<'_>, agent: &str) -> anyhow::Result<()> {
+        let task = context.task;
+        let work = self.place(context.thread).join("work");
+        let base = self.code_host.default_branch(&context.repo).await?;
+        let branch = task
+            .branch
+            .clone()
+            .unwrap_or_else(|| format!("chaudiere/{}", context.thread.number));
+        let token = self.code_host.repo_token(&context.repo).await?;
+        let url = self.code_host.clone_url(&context.repo, &token).await;
+        if work.join(".git").exists() {
+            self.git(&work, &["remote", "set-url", "origin", &url])
+                .await?;
+            self.git(&work, &["fetch", "-q", "origin"]).await?;
+        } else {
+            std::fs::create_dir_all(&work)?;
+            self.git(&work, &["clone", "-q", &url, "."]).await?;
+        }
+        let local = format!("refs/heads/{branch}");
+        let remote = format!("refs/remotes/origin/{branch}");
+        if self
+            .git(&work, &["rev-parse", "-q", "--verify", &local])
+            .await
+            .is_ok()
+        {
+            self.git(&work, &["checkout", "-q", &branch]).await?;
+        } else if self
+            .git(&work, &["rev-parse", "-q", "--verify", &remote])
+            .await
+            .is_ok()
+        {
+            self.git(
+                &work,
+                &["checkout", "-q", "-B", &branch, &format!("origin/{branch}")],
+            )
+            .await?;
+        } else {
+            self.git(
+                &work,
+                &["checkout", "-q", "-B", &branch, &format!("origin/{base}")],
+            )
+            .await?;
+        }
+        let before = self.git(&work, &["rev-parse", "HEAD"]).await?;
+        let files: Vec<String> = self
+            .git(&work, &["ls-files"])
+            .await?
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        let missing: Vec<codehost::Check> = codehost::checks(&files)
+            .into_iter()
+            .filter(|check| !check.present)
+            .collect();
+        let tooled = Work {
+            path: Some(self.toolchain(&work).await?),
+            ..context.clone()
+        };
+        let built: Built = self.converse(&tooled, agent).await?;
+        if !built.done {
+            return self.blocked(context, &built.problem, &missing).await;
+        }
+        self.git(&work, &["add", "-A"]).await?;
+        if !self
+            .git(&work, &["status", "--porcelain"])
+            .await?
+            .trim()
+            .is_empty()
+        {
+            let message = match agent {
+                TESTER => format!("Add tests for #{}", context.thread.number),
+                _ => format!("Implement #{}", context.thread.number),
+            };
+            self.git(&work, &["commit", "-q", "-m", &message]).await?;
+        }
+        if self.git(&work, &["rev-parse", "HEAD"]).await? == before {
+            let problem = format!("the {agent} finished without changing anything");
+            return self.blocked(context, &problem, &missing).await;
+        }
+        self.git(&work, &["push", "-q", "origin", &branch]).await?;
+
+        let mut db = self.db.clone();
+        let pull = match task.pull {
+            Some(pull) => pull,
+            None => {
+                let opened = self
+                    .code_host
+                    .open_pull(
+                        &context.repo,
+                        &branch,
+                        &base,
+                        &context.thread.title,
+                        &format!(
+                            "Closes #{}.\n\nOpened by {} for #{}.",
+                            context.thread.number,
+                            self.bot_login(),
+                            context.thread.number
+                        ),
+                    )
+                    .await?;
+                let pull_id = format!("{}#{}", context.thread.repo, opened.number);
+                Thread::upsert_by_id(pull_id)
+                    .repo(context.thread.repo.clone())
+                    .number(opened.number as i64)
+                    .kind(database::ThreadKind::PullRequest)
+                    .title(context.thread.title.clone())
+                    .body(format!("Closes #{}.", context.thread.number))
+                    .open(true)
+                    .author(self.bot_login())
+                    .url(opened.url.clone())
+                    .screened(true)
+                    .updated_at(Timestamp::now())
+                    .exec(&mut db)
+                    .await?;
+                self.reply(
+                    context.thread,
+                    &format!("I opened {} to work on this.", opened.url),
+                )
+                .await?;
+                opened.number as i64
+            }
+        };
+        Task::filter_by_id(task.id)
+            .update()
+            .branch(Some(branch))
+            .pull(Some(pull))
+            .exec(&mut db)
+            .await?;
+        let pull_thread =
+            Thread::get_by_id(&mut db, &format!("{}#{pull}", context.thread.repo)).await?;
+        let who = match agent {
+            TESTER => "Tests",
+            _ => "Implementation",
+        };
+        self.reply(&pull_thread, &format!("**{who}**: {}", built.summary))
+            .await?;
+        match agent {
+            TESTER => {
+                self.set(task.id, TaskState::Queued, Some(IMPLEMENTER))
+                    .await
+            }
+            _ => {
+                self.set(task.id, TaskState::WaitingOnUser, Some(MERGE))
+                    .await
+            }
+        }
+    }
+
+    async fn blocked(
+        &self,
+        context: &Work<'_>,
+        problem: &str,
+        missing: &[codehost::Check],
+    ) -> anyhow::Result<()> {
+        let mut comment = format!("I could not finish this: {problem}");
+        if !missing.is_empty() {
+            comment.push_str("\n\nThis repo is missing what I rely on:\n");
+            for check in missing {
+                comment.push_str(&format!(
+                    "\n- **{}**: expected {}",
+                    check.name, check.expected
+                ));
+            }
+        }
+        comment.push_str(
+            "\n\nTo fix it, sort out the above in the repo, then mention me here and I will try again.",
+        );
+        self.reply(context.thread, &comment).await?;
+        self.set(context.task.id, TaskState::Blocked, None).await
     }
 
     async fn screen(&self, context: &Work<'_>) -> anyhow::Result<bool> {
@@ -379,12 +592,7 @@ impl Agents {
     ) -> anyhow::Result<String> {
         let prompt = prompt(&self.prompts, agent)?;
         let repo_token = self.code_host.repo_token(&context.repo).await?;
-        let place = self.data.join(
-            context
-                .thread
-                .id
-                .replace(|c: char| !c.is_ascii_alphanumeric(), "-"),
-        );
+        let place = self.place(context.thread);
         let home = place.join("home");
         let work = place.join("work");
         std::fs::create_dir_all(&home)?;
@@ -400,7 +608,13 @@ impl Agents {
         command
             .current_dir(&work)
             .env_clear()
-            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env(
+                "PATH",
+                context
+                    .path
+                    .clone()
+                    .unwrap_or_else(|| std::env::var("PATH").unwrap_or_default()),
+            )
             .env("HOME", &home)
             .env("ANTHROPIC_BASE_URL", &self.proxy_url)
             .env("ANTHROPIC_API_KEY", &context.task.token)
@@ -411,6 +625,9 @@ impl Agents {
             .args(["--append-system-prompt", &prompt.body]);
         if let Some(previous) = previous {
             command.args(["--resume", &previous.session_id]);
+        }
+        if matches!(agent, TESTER | IMPLEMENTER) {
+            command.args(["--permission-mode", "bypassPermissions"]);
         }
         let output = command.output().await?;
         if !output.status.success() {
@@ -466,10 +683,53 @@ pub async fn mark_screened(
     Ok(())
 }
 
+async fn run(dir: &Path, program: &str, args: &[&str]) -> anyhow::Result<String> {
+    let output = tokio::process::Command::new(program)
+        .current_dir(dir)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .args(args)
+        .output()
+        .await?;
+    if !output.status.success() {
+        bail!(
+            "{program} failed: {}",
+            redact(&String::from_utf8_lossy(&output.stderr))
+        );
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+fn redact(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("x-access-token:") {
+        out.push_str(&rest[..at]);
+        out.push_str("x-access-token:***");
+        rest = &rest[at..];
+        rest = rest.find('@').map_or("", |end| &rest[end..]);
+    }
+    out.push_str(rest);
+    out
+}
+
 pub fn repo_of(thread: &Thread) -> anyhow::Result<Repo> {
     let (owner, name) = thread.repo.split_once('/').context("bad repo name")?;
     Ok(Repo {
         owner: owner.to_owned(),
         name: name.to_owned(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::redact;
+
+    #[test]
+    fn tokens_in_urls_are_redacted() {
+        assert_eq!(
+            redact("fatal: https://x-access-token:abc123@github.com/a/b.git and more"),
+            "fatal: https://x-access-token:***@github.com/a/b.git and more"
+        );
+        assert_eq!(redact("nothing here"), "nothing here");
+    }
 }

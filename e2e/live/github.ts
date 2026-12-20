@@ -59,3 +59,11 @@ export async function commentOn(repo: string, number: number, body: string): Pro
 export async function comments(repo: string, number: number): Promise<{ id: number; body: string; user: { login: string } }[]> {
   return (await call("GET", `/repos/${org()}/${repo}/issues/${number}/comments`)).json();
 }
+
+export async function pulls(repo: string): Promise<{ number: number; head: { ref: string }; html_url: string }[]> {
+  return (await call("GET", `/repos/${org()}/${repo}/pulls?state=all`)).json();
+}
+
+export async function pullCommits(repo: string, number: number): Promise<{ commit: { message: string } }[]> {
+  return (await call("GET", `/repos/${org()}/${repo}/pulls/${number}/commits`)).json();
+}

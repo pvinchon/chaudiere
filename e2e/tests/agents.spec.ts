@@ -1,5 +1,6 @@
 import { expect, test } from "../support/fixtures.ts";
 import { bot, issueComment, issueOpened, stranger } from "../support/github-payloads.ts";
+import { healthyRepo, seedRepo } from "../support/fake-host.ts";
 import { ANTHROPIC_KEY, startService } from "../support/service.ts";
 import { botComments, script, send, task, thread, threads, waitForState } from "../support/tasks.ts";
 
@@ -7,8 +8,8 @@ const asks = script({ interviewer: [{ action: "ask", comment: "Which pages? 1 qu
 
 test("mentioning the bot gets a reply and the task shows on the dashboard", async ({ page, service }) => {
   await send(service, issueOpened(1, "Add dark mode", "@chaudiere-bot can you take this?"));
-  await waitForState(page, service, 1, "queued", "tester");
-  await expect(botComments(page, 1)).toContainText("Fake agent on claude-sonnet-5-5, turn 1 of this session.");
+  await waitForState(page, service, 1, "waiting_on_user", "merge");
+  await expect(botComments(page, 1).first()).toContainText("Fake agent on claude-sonnet-5-5, turn 1 of this session.");
 });
 
 test("an issue without a mention gets no reply", async ({ page, service }) => {
@@ -32,8 +33,8 @@ test("the bot's own reply does not start another run", async ({ page, service })
 
 test("the agent's environment holds no service secrets", async ({ page, service }) => {
   await send(service, issueOpened(4, "Secrets", "@chaudiere-bot what can you see?"));
-  await waitForState(page, service, 4, "queued", "tester");
-  const reply = await botComments(page, 4).last().innerText();
+  await waitForState(page, service, 4, "waiting_on_user", "merge");
+  const reply = await botComments(page, 4).first().innerText();
   const addedByMacOs = (name: string) => name.startsWith("__CF_");
   const names = (reply.match(/Environment: (.*)\./)?.[1].split(", ") ?? []).filter((name) => !addedByMacOs(name));
   expect(names.sort()).toEqual(["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "GH_TOKEN", "HOME", "PATH"]);
@@ -68,15 +69,16 @@ test("an answer resumes the agent's session", async ({ page, service }) => {
   await send(service, issueOpened(7, "Follow-up", `@chaudiere-bot first${asks}`));
   await waitForState(page, service, 7, "waiting_on_user");
   await send(service, issueComment(7, "Follow-up", 70, "Only the settings page"));
-  await waitForState(page, service, 7, "queued", "tester");
-  await expect(botComments(page, 7).last()).toContainText("turn 2 of this session");
+  await waitForState(page, service, 7, "waiting_on_user", "merge");
+  await expect(botComments(page, 7).nth(1)).toContainText("turn 2 of this session");
 });
 
 test("with a subscription token the proxy signs requests with it instead of the API key", async ({ page }) => {
   const service = await startService({ env: { CLAUDE_CODE_OAUTH_TOKEN: "e2e-subscription-token" } });
   try {
+    await seedRepo(service, healthyRepo);
     await send(service, issueOpened(8, "Subscription", "@chaudiere-bot hi"));
-    await waitForState(page, service, 8, "queued", "tester");
+    await waitForState(page, service, 8, "waiting_on_user", "merge");
     const [request] = service.upstream;
     expect(request.authorization).toBe("Bearer e2e-subscription-token");
     expect(request["x-api-key"]).toBeUndefined();

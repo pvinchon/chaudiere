@@ -5,7 +5,7 @@ pub struct Check {
     pub present: bool,
 }
 
-const MISE_CONFIGS: [&str; 4] = [
+pub const MISE_CONFIGS: [&str; 4] = [
     "mise.toml",
     ".mise.toml",
     "mise/config.toml",

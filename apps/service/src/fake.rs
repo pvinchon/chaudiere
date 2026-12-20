@@ -1,4 +1,4 @@
-use codehost::{Fake, Repo};
+use codehost::{Fake, FakePull, Repo};
 use serde::Deserialize;
 use topcoat::{
     Result,
@@ -24,6 +24,13 @@ async fn seed_repo(cx: &Cx, Json(seed): Json<SeedRepo>) -> Result<&'static str> 
         owner: seed.owner,
         name: seed.name,
     };
-    fake(cx)?.seed_repo(repo, seed.paths);
+    fake(cx)?
+        .seed_repo(repo, seed.paths)
+        .map_err(topcoat::Error::from_anyhow)?;
     Ok("seeded")
+}
+
+#[route(GET "/_fake/pulls")]
+async fn pulls(cx: &Cx) -> Result<Json<Vec<FakePull>>> {
+    Ok(Json(fake(cx)?.pulls()))
 }

@@ -18,6 +18,10 @@ pub struct Task {
 
     pub error: Option<String>,
 
+    pub branch: Option<String>,
+
+    pub pull: Option<i64>,
+
     pub created_at: Timestamp,
 
     pub updated_at: Timestamp,

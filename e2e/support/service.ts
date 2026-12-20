@@ -15,6 +15,7 @@ export type Service = {
   webhookUrl: string;
   proxyUrl: string;
   upstream: IncomingHttpHeaders[];
+  data: string;
   database: string;
   stop: () => Promise<void>;
 };
@@ -126,6 +127,7 @@ export async function startService({
     webhookUrl: `http://127.0.0.1:${webhookPort}/webhooks/github`,
     proxyUrl: `${url}/proxy/anthropic`,
     upstream: anthropic.requests,
+    data,
     database,
     stop,
   };

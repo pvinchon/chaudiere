@@ -5,9 +5,9 @@ pub mod github_webhook;
 mod health;
 
 pub use change::{Change, CommentSnapshot, Post, ThreadKind, ThreadSnapshot, mentions};
-pub use fake::Fake;
+pub use fake::{Fake, FakePull};
 pub use github::GitHub;
-pub use health::{Check, checks};
+pub use health::{Check, MISE_CONFIGS, checks};
 
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +25,11 @@ impl Repo {
 
 pub struct Posted {
     pub id: String,
+    pub url: String,
+}
+
+pub struct Pull {
+    pub number: u64,
     pub url: String,
 }
 
@@ -53,6 +58,37 @@ impl CodeHost {
         match self {
             CodeHost::GitHub(github) => github.can_write(repo, login).await,
             CodeHost::Fake(_) => Ok(false),
+        }
+    }
+
+    pub async fn clone_url(&self, repo: &Repo, token: &str) -> String {
+        match self {
+            CodeHost::GitHub(_) => format!(
+                "https://x-access-token:{token}@github.com/{}/{}.git",
+                repo.owner, repo.name
+            ),
+            CodeHost::Fake(fake) => fake.clone_url(repo),
+        }
+    }
+
+    pub async fn default_branch(&self, repo: &Repo) -> anyhow::Result<String> {
+        match self {
+            CodeHost::GitHub(github) => github.default_branch(repo).await,
+            CodeHost::Fake(_) => Ok("main".to_owned()),
+        }
+    }
+
+    pub async fn open_pull(
+        &self,
+        repo: &Repo,
+        head: &str,
+        base: &str,
+        title: &str,
+        body: &str,
+    ) -> anyhow::Result<Pull> {
+        match self {
+            CodeHost::GitHub(github) => github.open_pull(repo, head, base, title, body).await,
+            CodeHost::Fake(fake) => Ok(fake.open_pull(repo, head, base, title, body)),
         }
     }
 
