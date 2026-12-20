@@ -60,7 +60,7 @@ export async function comments(repo: string, number: number): Promise<{ id: numb
   return (await call("GET", `/repos/${org()}/${repo}/issues/${number}/comments`)).json();
 }
 
-export async function pulls(repo: string): Promise<{ number: number; head: { ref: string }; html_url: string }[]> {
+export async function pulls(repo: string): Promise<{ number: number; head: { ref: string }; html_url: string; merged_at: string | null }[]> {
   return (await call("GET", `/repos/${org()}/${repo}/pulls?state=all`)).json();
 }
 

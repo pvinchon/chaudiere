@@ -38,12 +38,20 @@ export const issueComment = (
     onPullRequest = false,
     author = { login: "bob", association: "MEMBER" },
     issueBody = "",
-  }: { onPullRequest?: boolean; author?: Author; issueBody?: string } = {},
+    issueAuthor = owner,
+    closed = false,
+  }: { onPullRequest?: boolean; author?: Author; issueBody?: string; issueAuthor?: Author; closed?: boolean } = {},
 ) => ({
   event: "issue_comment",
   payload: {
     action: "created",
-    issue: issue(number, title, onPullRequest ? { pull_request: {} } : {}, owner, issueBody),
+    issue: issue(
+      number,
+      title,
+      { ...(onPullRequest ? { pull_request: {} } : {}), ...(closed ? { state: "closed" } : {}) },
+      issueAuthor,
+      issueBody,
+    ),
     comment: {
       id,
       user: { login: author.login },
@@ -55,15 +63,26 @@ export const issueComment = (
   },
 });
 
-export const reviewComment = (number: number, title: string, id: number, body: string) => ({
+export const reviewComment = (number: number, title: string, id: number, body: string, author: Author = stranger) => ({
   event: "pull_request_review_comment",
   payload: {
     action: "created",
     pull_request: issue(number, title),
-    comment: { id, user: { login: "bob" }, body, html_url: `https://github.com/acme/app/pull/${number}#r${id}` },
+    comment: {
+      id,
+      user: { login: author.login },
+      author_association: author.association,
+      body,
+      html_url: `https://github.com/acme/app/pull/${number}#r${id}`,
+    },
     repository,
   },
 });
+
+export const commentDeleted = (number: number, title: string, id: number) => {
+  const deleted = issueComment(number, title, id, "");
+  return { ...deleted, payload: { ...deleted.payload, action: "deleted" } };
+};
 
 export const sign = (secret: string, body: string) =>
   `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;

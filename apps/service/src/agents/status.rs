@@ -8,14 +8,18 @@ use super::{
     labels::{place, state_label},
 };
 
-fn waiting_on(label: &str) -> Option<&'static str> {
+fn waiting_on(label: &str, page: &str) -> Option<String> {
     Some(match label {
-        "queued" => "a free worker",
-        "working" => "nothing, the agent is working",
-        "needs interview" => "your answer to the question above",
-        "needs review" => "your review: merge the PR when it is ready",
-        "stuck" => "a reply or a mention here, to try again",
-        "needs admin" => "an admin: only an admin can move this on, from the dashboard",
+        "queued" => "a free worker".to_owned(),
+        "working" => "nothing, the agent is working".to_owned(),
+        "needs interview" => "your answer to the question above".to_owned(),
+        "needs review" => {
+            "your review: comment to ask for changes, merge the PR or ask me to".to_owned()
+        }
+        "stuck" => "a reply or a mention here, to try again".to_owned(),
+        "needs admin" => {
+            format!("an admin: only an admin can move this on, with the buttons at {page}")
+        }
         _ => return None,
     })
 }
@@ -26,7 +30,8 @@ fn body(prefix: &str, dashboard: &str, thread: &Thread, now: Timestamp) -> Strin
     if thread.state != ThreadState::Done {
         body.push_str(&format!("\n- Step: {}", thread.stage));
     }
-    if let Some(waiting) = label.and_then(waiting_on) {
+    let page = format!("{dashboard}/threads/{}", thread.id);
+    if let Some(waiting) = label.and_then(|label| waiting_on(label, &page)) {
         body.push_str(&format!("\n- Waiting on: {waiting}"));
     }
     if let Some(error) = &thread.error
@@ -126,7 +131,7 @@ impl Agents {
                             .author(self.bot_login())
                             .body(shown.clone())
                             .url(posted.url)
-                            .screened(true)
+                            .writer(Some(true))
                             .created_at(now)
                             .exec(&mut db)
                             .await?;

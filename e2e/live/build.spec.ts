@@ -1,12 +1,14 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { putFiles } from "./app.ts";
-import { botReplies, commentOn, createRepo, deleteRepo, issueState, mergePull, openIssue, pullCommits, pulls, statuses } from "./github.ts";
+import { botReplies, checkConclusions, commentOn, createRepo, deleteRepo, issueState, mergePull, openIssue, pullCommits, pulls, statuses } from "./github.ts";
 import { repoName } from "./run.ts";
 import { app, backlog } from "./seed.ts";
 import { settled } from "./threads.ts";
 import { liveService } from "./tunnel.ts";
 
-test("Claude writes the tests and the change, reviewers approve each, the bot opens a PR with one status comment, steering on the PR adds commits to it, and merging it closes the issue", async ({ page }) => {
+test("Claude writes the tests and the change, reviewers approve each, the bot opens a PR with one status comment, steering on the PR adds commits to it, asked to merge it the bot leaves that to people, and once merged the issue closes", async ({ page }) => {
   test.setTimeout(25 * 60_000);
   const org = process.env.TEST_ORG;
   const bot = process.env.GITHUB_APP_SLUG;
@@ -84,9 +86,26 @@ test("Claude writes the tests and the change, reviewers approve each, the bot op
     expect(await pulls(repo)).toHaveLength(1);
     await page.goto(pull.html_url);
 
+    await expect(async () => {
+      const conclusions = await checkConclusions(repo, pull.head.ref);
+      expect(conclusions.length).toBeGreaterThan(0);
+      expect(conclusions.every((conclusion) => conclusion === "success")).toBe(true);
+    }).toPass({ timeout: 10 * 60_000, intervals: [10_000] });
+    await settled(page, service.url, id, (state, stage) => state === "waiting_on_user" && stage === "merge");
+    const replies = (await botReplies(repo, pull.number)).length;
+    await commentOn(repo, pull.number, `@${bot} looks good, please merge it`);
+    await expect(async () => expect((await botReplies(repo, pull.number)).length).toBeGreaterThan(replies)).toPass({
+      timeout: 5 * 60_000,
+      intervals: [5_000],
+    });
+    await settled(page, service.url, id, (state, stage) => state === "waiting_on_user" && stage === "merge");
+    expect((await pulls(repo))[0].merged_at).toBeNull();
     await mergePull(repo, pull.number);
-    await settled(page, service.url, id, (state) => state === "done");
+    await settled(page, service.url, id, (state) => state === "done", 10 * 60_000);
     expect(await issueState(repo, issue.number)).toBe("closed");
+    const configs = readdirSync(service.data, { recursive: true, encoding: "utf8" }).filter((path) => path.endsWith(join(".git", "config")));
+    expect(configs.length).toBeGreaterThan(0);
+    for (const config of configs) expect(readFileSync(join(service.data, config), "utf8")).not.toContain("x-access-token");
     await page.goto(issue.html_url);
   } finally {
     await stop();

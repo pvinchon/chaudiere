@@ -13,7 +13,7 @@ test("the metrics page splits time into agents working, waiting on a human, queu
   try {
     await seedRepo(service, healthyRepo);
     const first = script({
-      delay: 300,
+      delay: 600,
       interviewer: [
         { action: "ask", comment: "Which file? (1 question left)" },
         { action: "start", comment: "Starting." },

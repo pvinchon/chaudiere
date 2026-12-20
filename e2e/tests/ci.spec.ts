@@ -14,7 +14,7 @@ test("a CI failure on the bot's PR is fixed from the logs, and green CI leaves i
   await waitForState(page, service, 1, "waiting_on_user", "merge");
 
   await failCi(service, "chaudiere/1", "error: src/ci-ok.txt is missing");
-  await send(service, checkSuite("chaudiere/1", "failure"));
+  await send(service, checkSuite("chaudiere/1", "failure", sha(service, "chaudiere/1")));
   await expect.poll(() => fixes(service)).toBe(1);
   await waitForState(page, service, 1, "waiting_on_user", "merge");
   await expect(statusComments(page, 1000)).toContainText(
@@ -33,11 +33,11 @@ test("CI that never passes is escalated to the user after the retry cap", async 
   await failCi(service, "chaudiere/1", "error: the build is broken for good");
 
   for (let attempt = 1; attempt <= 3; attempt++) {
-    await send(service, checkSuite("chaudiere/1", "failure"));
+    await send(service, checkSuite("chaudiere/1", "failure", sha(service, "chaudiere/1")));
     await expect.poll(() => fixes(service)).toBe(attempt);
     await waitForState(page, service, 1, "waiting_on_user", "merge");
   }
-  await send(service, checkSuite("chaudiere/1", "failure"));
+  await send(service, checkSuite("chaudiere/1", "failure", sha(service, "chaudiere/1")));
   await waitForState(page, service, 1, "waiting_on_user", "ci_fixer");
   await issues(page, service);
   await expect(botComments(page, 1).last()).toContainText("I tried 3 times and CI still fails.");
@@ -60,6 +60,16 @@ test("CI that fails while the implementation is still being reviewed is fixed on
   await send(service, checkSuite("chaudiere/1", "failure", sha(service, "chaudiere/1")));
   await expect.poll(() => fixes(service), { timeout: 15_000 }).toBe(1);
   await waitForState(page, service, 1, "waiting_on_user", "merge");
+});
+
+test("a CI failure on an older commit, arriving while the PR waits to be merged, does not run the fixer", async ({ page, service }) => {
+  await send(service, issueOpened(1, "Add the feature", "@chaudiere-bot add the feature file"));
+  await waitForState(page, service, 1, "waiting_on_user", "merge");
+
+  await send(service, checkSuite("chaudiere/1", "failure", sha(service, "chaudiere/1~1")));
+  await page.waitForTimeout(1_000);
+  await waitForState(page, service, 1, "waiting_on_user", "merge");
+  expect(fixes(service)).toBe(0);
 });
 
 test("a CI failure on an older commit does not run the fixer once the branch has moved on", async ({ page, service }) => {

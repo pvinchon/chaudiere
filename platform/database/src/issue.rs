@@ -21,7 +21,7 @@ pub struct Issue {
 
     pub url: String,
 
-    pub screened: bool,
+    pub writer: Option<bool>,
 
     pub updated_at: Timestamp,
 }

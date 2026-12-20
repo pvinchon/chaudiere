@@ -1,7 +1,7 @@
 import { expect, test } from "../support/fixtures.ts";
-import { commits, pulls } from "../support/fake-host.ts";
-import { issueComment, issueOpened } from "../support/github-payloads.ts";
-import { botComments, script, send, issue, waitForState } from "../support/threads.ts";
+import { commits, pulls, reactions } from "../support/fake-host.ts";
+import { issueComment, issueOpened, owner, reviewComment } from "../support/github-payloads.ts";
+import { botComments, eventually, script, send, issue, waitForState } from "../support/threads.ts";
 
 test("a mention on the bot's PR steers the work, continuing the session on the same PR", async ({ page, service }) => {
   await send(service, issueOpened(1, "Add the feature", "@chaudiere-bot add the feature file"));
@@ -47,4 +47,34 @@ test("a question asked on the PR is answered there, and the answer resumes the w
   await expect.poll(() => commits(service, "main..chaudiere/1").length).toBe(4);
   await waitForState(page, service, 1, "waiting_on_user", "merge");
   await expect(botComments(page, pull.number).filter({ hasText: "Returning nothing, starting." })).toHaveCount(1);
+});
+
+test("a writer's review comment on the bot's PR, without a mention, gets 👀 and steers the work", async ({ page, service }) => {
+  await send(service, issueOpened(1, "Add the feature", "@chaudiere-bot add the feature file"));
+  await waitForState(page, service, 1, "waiting_on_user", "merge");
+  const [pull] = await pulls(service);
+
+  await send(service, reviewComment(pull.number, pull.title, 71, "Can you also handle the empty case?", owner));
+  expect(await reactions(service)).toContain("github:review:71");
+  await expect.poll(() => commits(service, "main..chaudiere/1").length).toBe(4);
+  await waitForState(page, service, 1, "waiting_on_user", "merge");
+});
+
+test("a post that needs no work leaves the PR waiting for review, without a reply", async ({ page, service }) => {
+  const quiet = script({ interviewer: [{ action: "start", comment: "Starting." }, { action: "wait", comment: "" }] });
+  await send(service, issueOpened(1, "Add the feature", `@chaudiere-bot add the feature file${quiet}`));
+  await waitForState(page, service, 1, "waiting_on_user", "merge");
+  const [pull] = await pulls(service);
+  const replies = await botComments(page, pull.number).count();
+
+  await send(service, issueComment(pull.number, pull.title, 72, "Thanks, looks good to me", { onPullRequest: true }));
+  await eventually(page, service, () =>
+    expect(issue(page, 1).locator("[data-step]")).toHaveText(
+      ["interviewer", "tester", "test_reviewer", "implementer", "implementation_reviewer", "interviewer"],
+      { timeout: 500 },
+    ),
+  );
+  await waitForState(page, service, 1, "waiting_on_user", "merge");
+  await expect(botComments(page, pull.number)).toHaveCount(replies);
+  expect(commits(service, "main..chaudiere/1")).toHaveLength(2);
 });

@@ -11,12 +11,11 @@ use topcoat::{
 
 use crate::agents;
 
-const FILTERS: [&str; 9] = [
+const FILTERS: [&str; 8] = [
     "all",
     "active",
     "waiting_on_user",
     "blocked",
-    "blocked_by_screener",
     "crashed",
     "out_of_tokens",
     "cancelled",

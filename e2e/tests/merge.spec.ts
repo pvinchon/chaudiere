@@ -1,6 +1,6 @@
 import { expect, test } from "../support/fixtures.ts";
 import { closedIssues, commits, merge, pulls } from "../support/fake-host.ts";
-import { issueOpened, pullRequestMerged } from "../support/github-payloads.ts";
+import { bot, issueComment, issueOpened, pullRequestMerged } from "../support/github-payloads.ts";
 import { botComments, script, send, thread, issue, issues, waitForState } from "../support/threads.ts";
 
 test("merging a single-PR issue's pull request closes the issue", async ({ page, service }) => {
@@ -14,6 +14,20 @@ test("merging a single-PR issue's pull request closes the issue", async ({ page,
   await waitForState(page, service, 1, "done");
   await expect(botComments(page, 1).last()).toContainText("All merged, so this issue is done.");
   expect(await closedIssues(service)).toEqual(["acme/app#1"]);
+});
+
+test("a comment whose webhook shows the PR closed before the merge webhook arrives does not cancel the thread", async ({ page, service }) => {
+  await send(service, issueOpened(1, "Add the feature", "@chaudiere-bot add the feature file"));
+  await waitForState(page, service, 1, "waiting_on_user", "merge");
+  const [pull] = await pulls(service);
+
+  await merge(service, pull.number);
+  await send(service, issueComment(pull.number, pull.title, 81, `Merged #${pull.number}.`, { onPullRequest: true, author: bot, closed: true }));
+  await page.waitForTimeout(1_000);
+  await expect(thread(page, 1)).not.toHaveAttribute("data-state", "cancelled");
+  await send(service, pullRequestMerged(pull.number, pull.title, pull.head));
+  await waitForState(page, service, 1, "done");
+  await expect(botComments(page, 1).last()).toContainText("All merged, so this issue is done.");
 });
 
 test("a two-step plan opens the second PR after the first merges, and closes the issue after the second", async ({

@@ -36,9 +36,12 @@ test("one status comment on the issue is edited through every step, with what it
 });
 
 test("the status says when only an admin can help", async ({ page, service }) => {
-  await send(service, issueOpened(1, "Theme", "@chaudiere-bot add a theme fake-attack"));
-  await waitForState(page, service, 1, "blocked_by_screener");
-  await statusShows(page, service, 1, "only an admin can move this on");
+  const slow = script({ slow: { implementer: { port: service.port, ms: 30_000 } } });
+  await send(service, issueOpened(1, "Feature", `@chaudiere-bot add it${slow}`));
+  await waitForState(page, service, 1, "running", "implementer");
+  await thread(page, 1).getByRole("button", { name: "pause" }).click();
+  await waitForState(page, service, 1, "paused", "implementer");
+  await statusShows(page, service, 1, `only an admin can move this on, with the buttons at http://localhost:${service.port}/threads/1`);
 });
 
 test("a cancelled thread's status says why", async ({ page, service }) => {

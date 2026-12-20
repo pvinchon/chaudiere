@@ -16,6 +16,7 @@ const DIFF_LIMIT: usize = 60_000;
 
 struct Checkout {
     work: PathBuf,
+    url: String,
     base: String,
     branch: String,
     missing: Vec<codehost::Check>,
@@ -93,15 +94,21 @@ impl Agents {
                 part => format!("chaudiere/{}-{}", context.issue.number, part + 1),
             });
         let token = self.code_host.repo_token(&context.repo).await?;
-        let url = self.code_host.clone_url(&context.repo, &token).await;
-        if work.join(".git").exists() {
-            self.git(&work, &["remote", "set-url", "origin", &url])
-                .await?;
-            self.git(&work, &["fetch", "-q", "origin"]).await?;
-        } else {
+        let url = self.code_host.clone_url(&context.repo, Some(&token)).await;
+        let plain = self.code_host.clone_url(&context.repo, None).await;
+        if !work.join(".git").exists() {
             std::fs::create_dir_all(&work)?;
-            self.git(&work, &["clone", "-q", &url, "."]).await?;
+            self.git(&work, &["init", "-q"]).await?;
+            self.git(&work, &["remote", "add", "origin", &plain])
+                .await?;
         }
+        self.git(&work, &["remote", "set-url", "origin", &plain])
+            .await?;
+        self.git(
+            &work,
+            &["fetch", "-q", &url, "+refs/heads/*:refs/remotes/origin/*"],
+        )
+        .await?;
         self.git(&work, &["config", "user.name", &self.bot_login()])
             .await?;
         self.git(
@@ -136,6 +143,7 @@ impl Agents {
             .collect();
         Ok(Checkout {
             work,
+            url,
             base,
             branch,
             missing,
@@ -200,6 +208,11 @@ impl Agents {
             ..context.clone()
         };
         let feedback = if agent == CI_FIXER {
+            if thread.ci_passed != Some(false) || thread.ci_sha.as_deref() != Some(&before) {
+                return self
+                    .set(thread.id, ThreadState::WaitingOnUser, Some(MERGE))
+                    .await;
+            }
             if thread.attempts >= self.retry_cap {
                 return self
                     .escalate(context, CI_FIXER, thread.attempts, "CI still fails.")
@@ -260,7 +273,7 @@ impl Agents {
             let problem = format!("the {agent} finished without changing anything");
             return self.blocked(context, &problem, &checkout.missing).await;
         }
-        self.git(work, &["push", "-q", "origin", &checkout.branch])
+        self.git(work, &["push", "-q", &checkout.url, &checkout.branch])
             .await?;
         self.progress(
             context,
@@ -463,10 +476,13 @@ impl Agents {
         }
         if own {
             let lease = format!("--force-with-lease={}:{pushed}", checkout.branch);
-            self.git(work, &["push", "-q", &lease, "origin", &checkout.branch])
-                .await?;
+            self.git(
+                work,
+                &["push", "-q", &lease, &checkout.url, &checkout.branch],
+            )
+            .await?;
         } else {
-            self.git(work, &["push", "-q", "origin", &checkout.branch])
+            self.git(work, &["push", "-q", &checkout.url, &checkout.branch])
                 .await?;
         }
         let how = if own { "Rebased" } else { "Merged" };
@@ -518,8 +534,11 @@ impl Agents {
         match thread.pull {
             Some(_) => {}
             None => {
-                self.git(&checkout.work, &["push", "-q", "origin", &checkout.branch])
-                    .await?;
+                self.git(
+                    &checkout.work,
+                    &["push", "-q", &checkout.url, &checkout.branch],
+                )
+                .await?;
                 let plan = plan_of(&thread);
                 let title = match plan.len() {
                     0 | 1 => context.issue.title.clone(),
@@ -552,7 +571,7 @@ impl Agents {
                     .open(true)
                     .author(self.bot_login())
                     .url(opened.url.clone())
-                    .screened(true)
+                    .writer(Some(true))
                     .updated_at(Timestamp::now())
                     .exec(&mut db)
                     .await?;

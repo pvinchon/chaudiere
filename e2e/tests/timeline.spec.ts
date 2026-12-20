@@ -26,7 +26,6 @@ test("the thread's timeline shows what happened, in order, and the status commen
   await expect.poll(lines).toEqual(
     expect.arrayContaining([
       expect.stringContaining("started this thread on #1"),
-      expect.stringContaining("screener ran: ok"),
       expect.stringContaining("Clear enough, starting."),
       expect.stringContaining("labelled acme/app#1 chaudiere: working"),
       expect.stringContaining("posted the status comment on acme/app#1"),
@@ -67,7 +66,7 @@ test("an agent run folds to one line with its outcome and summary, and unfolds t
   await expect(output.getByText("11 more lines")).toBeVisible();
   await output.getByText("11 more lines").click();
   await expect(output).toContainText("line 60");
-  await expect(output).toContainText("token *** and ***");
+  await expect(output).toContainText("token ***");
   await expect(output).not.toContainText("fake-token-for");
 });
 
@@ -113,5 +112,19 @@ test("admin actions show on the timeline", async ({ page, service }) => {
   await waitForState(page, service, 1, "paused");
   await openTimeline(page, service, 1);
   await expect(activities(page).filter({ hasText: "admin pause from the dashboard" })).toHaveCount(1);
+  await expect(activities(page).filter({ hasText: "is now paused" })).toHaveCount(1);
+});
+
+test("an admin acts from the thread's page and comes back to it", async ({ page, service }) => {
+  const asks = script({ interviewer: [{ action: "ask", comment: "Which colour?" }] });
+  await send(service, issueOpened(1, "Theme", `@chaudiere-bot add a theme${asks}`));
+  await waitForState(page, service, 1, "waiting_on_user");
+  await openTimeline(page, service, 1);
+  const admin = page.locator("[data-admin]");
+  await expect(admin.getByRole("button")).toHaveText(["pause", "kill"]);
+
+  await admin.getByRole("button", { name: "pause" }).click();
+  await expect(page.locator("main[data-thread]")).toBeVisible();
+  await expect(admin.getByRole("button")).toHaveText(["retry", "kill"]);
   await expect(activities(page).filter({ hasText: "is now paused" })).toHaveCount(1);
 });

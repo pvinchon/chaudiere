@@ -5,11 +5,11 @@ use topcoat::{
     context::{Cx, context},
     router::{
         error::{not_found, see_other},
-        path_param_segment, route,
+        parse_query_params, path_param_segment, route,
     },
 };
 
-use crate::agents::{self, Agents};
+use crate::agents::Agents;
 
 pub fn actions(state: ThreadState) -> Vec<&'static str> {
     let mut actions = Vec::new();
@@ -29,13 +29,15 @@ pub fn actions(state: ThreadState) -> Vec<&'static str> {
     ) {
         actions.push("retry");
     }
-    if state == ThreadState::BlockedByScreener {
-        actions.push("unblock");
-    }
     if !matches!(state, ThreadState::Done | ThreadState::Cancelled) {
         actions.push("kill");
     }
     actions
+}
+
+#[derive(serde::Deserialize)]
+struct Back {
+    back: Option<String>,
 }
 
 #[route(POST "/threads/{id}/{action}")]
@@ -43,12 +45,19 @@ async fn act(cx: &Cx) -> Result<()> {
     let id: i64 = path_param_segment(cx, "id")
         .parse()
         .map_err(|_| not_found())?;
+    let back = match parse_query_params::<Back>(cx)
+        .ok()
+        .and_then(|query| query.back)
+    {
+        Some(back) if back == "thread" => format!("/threads/{id}"),
+        _ => "/issues".to_owned(),
+    };
     let action = path_param_segment(cx, "action");
     let agents = context::<Agents>(cx);
     let mut db = agents.db.clone();
     let thread = Thread::get_by_id(&mut db, id).await?;
     if !actions(thread.state).contains(&action) {
-        return Err(see_other("/issues").into());
+        return Err(see_other(&back).into());
     }
     let (state, comment) = match action {
         "pause" => (
@@ -59,19 +68,10 @@ async fn act(cx: &Cx) -> Result<()> {
             ThreadState::Cancelled,
             "An admin stopped this. Mention me to start again.",
         ),
-        "retry" => (
+        _ => (
             ThreadState::Queued,
             "An admin restarted this, so I am carrying on.",
         ),
-        _ => {
-            agents::mark_screened(&agents.db, &thread.issue_id, None)
-                .await
-                .map_err(topcoat::Error::from_anyhow)?;
-            (
-                ThreadState::Queued,
-                "An admin reviewed this issue and cleared it, so I am carrying on.",
-            )
-        }
     };
     let update = Thread::filter_by_id(id)
         .update()
@@ -96,5 +96,5 @@ async fn act(cx: &Cx) -> Result<()> {
         .await
         .map_err(topcoat::Error::from_anyhow)?;
     agents.kick();
-    Err(see_other("/issues").into())
+    Err(see_other(&back).into())
 }

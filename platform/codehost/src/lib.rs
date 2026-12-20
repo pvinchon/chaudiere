@@ -70,11 +70,13 @@ impl CodeHost {
         }
     }
 
-    pub async fn clone_url(&self, repo: &Repo, token: &str) -> String {
+    pub async fn clone_url(&self, repo: &Repo, token: Option<&str>) -> String {
         match self {
             CodeHost::GitHub(_) => format!(
-                "https://x-access-token:{token}@github.com/{}/{}.git",
-                repo.owner, repo.name
+                "https://{}github.com/{}/{}.git",
+                token.map_or(String::new(), |token| format!("x-access-token:{token}@")),
+                repo.owner,
+                repo.name
             ),
             CodeHost::Fake(fake) => fake.clone_url(repo),
         }

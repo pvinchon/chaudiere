@@ -28,6 +28,13 @@ export async function waitForState(page: Page, service: Service, number: number,
   }).toPass({ timeout: 15_000 });
 }
 
+export async function eventually(page: Page, service: Service, check: () => Promise<void>) {
+  await expect(async () => {
+    await issues(page, service);
+    await check();
+  }).toPass({ timeout: 15_000 });
+}
+
 export const summaries = (page: Page, number: number) =>
   issue(page, number)
     .locator("[data-summary]")

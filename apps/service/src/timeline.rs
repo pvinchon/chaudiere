@@ -267,6 +267,16 @@ async fn timeline(cx: &Cx) -> Result<impl View> {
                 " "
                 <span class="text-stone-500">(&thread.issue_id)</span>
             </h1>
+            <div class="mt-4 flex gap-3 text-sm" data-admin=(thread.id)>
+                for action in crate::admin::actions(thread.state) {
+                    <form
+                        method="post"
+                        action=(format!("/threads/{id}/{action}?back=thread"))
+                    >
+                        <button class="underline capitalize">(action)</button>
+                    </form>
+                }
+            </div>
             list(items: &items)
         </main>
     })

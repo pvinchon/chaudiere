@@ -113,6 +113,7 @@ fn snapshot(repository: Repository, issue: Issue, kind: IssueKind) -> IssueSnaps
         title: issue.title,
         body: issue.body.unwrap_or_default(),
         open: issue.state == "open",
+        author_can_write: can_write(issue.author_association.as_deref()),
         author: issue.user.login,
         url: issue.html_url,
         labels: issue
@@ -233,21 +234,21 @@ pub fn parse(event: &str, body: &[u8]) -> anyhow::Result<Option<Change>> {
                 opened,
             })
         }
-        ("issue_comment", Some(issue), _, Some(body)) if action != "deleted" => {
+        ("issue_comment", Some(issue), _, Some(body)) => {
             let kind = kind_of(&issue);
             Some(Change::Comment {
                 issue: snapshot(repository, issue, kind),
                 created: created(&action, &body),
                 comment: comment(body, "github:"),
+                deleted: action == "deleted",
             })
         }
-        ("pull_request_review_comment", _, Some(pull), Some(body)) if action != "deleted" => {
-            Some(Change::Comment {
-                issue: snapshot(repository, pull, IssueKind::PullRequest),
-                created: created(&action, &body),
-                comment: comment(body, "github:review:"),
-            })
-        }
+        ("pull_request_review_comment", _, Some(pull), Some(body)) => Some(Change::Comment {
+            issue: snapshot(repository, pull, IssueKind::PullRequest),
+            created: created(&action, &body),
+            comment: comment(body, "github:review:"),
+            deleted: action == "deleted",
+        }),
         _ => None,
     };
     Ok(change)
@@ -427,11 +428,23 @@ mod tests {
     }
 
     #[test]
-    fn deleted_comments_are_ignored() {
+    fn a_deleted_comment_is_a_deletion_and_no_new_post() {
         let body = format!(
             r#"{{"action": "deleted", "issue": {}, "comment": {{"id": 1, "user": {{"login": "bob"}}, "body": "x", "html_url": "u"}}, {REPOSITORY}}}"#,
             issue("")
         );
-        assert_eq!(parse("issue_comment", body.as_bytes()).unwrap(), None);
+        let Some(Change::Comment {
+            comment,
+            created,
+            deleted,
+            ..
+        }) = parse("issue_comment", body.as_bytes()).unwrap()
+        else {
+            panic!("a deleted comment is a comment change");
+        };
+        assert_eq!(
+            (comment.id.as_str(), created, deleted),
+            ("github:1", None, true)
+        );
     }
 }

@@ -15,6 +15,7 @@ pub struct IssueSnapshot {
     pub body: String,
     pub open: bool,
     pub author: String,
+    pub author_can_write: bool,
     pub url: String,
     pub labels: Option<Vec<String>>,
 }
@@ -65,6 +66,7 @@ pub enum Change {
         issue: IssueSnapshot,
         comment: CommentSnapshot,
         created: Option<Post>,
+        deleted: bool,
     },
 }
 

@@ -7,7 +7,6 @@ test("each build step is reviewed, and progress shows every verdict", async ({ p
   await send(service, issueOpened(1, "Add the feature", "@chaudiere-bot add the feature file"));
   await waitForState(page, service, 1, "waiting_on_user", "merge");
   await expect(issue(page, 1).locator("[data-step]")).toHaveText([
-    "screener",
     "interviewer",
     "tester",
     "test_reviewer",

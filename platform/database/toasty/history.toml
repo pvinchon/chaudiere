@@ -89,3 +89,8 @@ snapshot_name = "0016_snapshot.toml"
 id = 5944247035216412359
 name = "0017_run_events.sql"
 snapshot_name = "0017_snapshot.toml"
+
+[[migrations]]
+id = 4810840368881755608
+name = "0018_writers_replace_the_screener.sql"
+snapshot_name = "0018_snapshot.toml"

@@ -1,5 +1,6 @@
 import { expect, test } from "../support/fixtures.ts";
 import {
+  commentDeleted,
   deliver,
   issueComment,
   issueOpened,
@@ -59,4 +60,16 @@ test("a request with a bad signature is rejected and stores nothing", async ({ p
   await expect(page.locator('[data-issue="acme/app#4"]')).toHaveCount(0);
   await page.goto(`${service.url}/deliveries`);
   await expect(page.locator('[data-delivery="forged"]')).toHaveCount(0);
+});
+
+test("a comment deleted on GitHub leaves the dashboard, so no agent reads it", async ({ page, service }) => {
+  const send = (event: { event: string; payload: object }) => deliver(service.webhookUrl, WEBHOOK_SECRET, event);
+  await send(issueOpened(1, "Login is broken"));
+  await send(issueComment(1, "Login is broken", 11, "A comment posted by mistake"));
+  await page.goto(`${service.url}/issues`);
+  await expect(page.locator('[data-issue="acme/app#1"]')).toContainText("A comment posted by mistake");
+
+  expect((await send(commentDeleted(1, "Login is broken", 11))).status).toBe(200);
+  await page.reload();
+  await expect(page.locator('[data-issue="acme/app#1"]')).not.toContainText("A comment posted by mistake");
 });

@@ -1,0 +1,11 @@
+ALTER TABLE "issues" DROP COLUMN "screened";
+ALTER TABLE "issues" ADD COLUMN "writer" BOOLEAN;
+ALTER TABLE "comments" DROP COLUMN "screened";
+ALTER TABLE "comments" ADD COLUMN "writer" BOOLEAN;
+UPDATE "threads" SET "state" = 'blocked' WHERE "state" = 'blocked_by_screener';
+UPDATE "state_changes" SET "state" = 'blocked' WHERE "state" = 'blocked_by_screener';
+ALTER TYPE "thread_state" RENAME TO "thread_state_old";
+CREATE TYPE "thread_state" AS ENUM ('queued', 'running', 'done', 'crashed', 'waiting_on_user', 'blocked', 'paused', 'out_of_tokens', 'cancelled');
+ALTER TABLE "threads" ALTER COLUMN "state" TYPE "thread_state" USING "state"::text::"thread_state";
+ALTER TABLE "state_changes" ALTER COLUMN "state" TYPE "thread_state" USING "state"::text::"thread_state";
+DROP TYPE "thread_state_old";

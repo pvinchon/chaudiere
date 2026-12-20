@@ -37,7 +37,7 @@ test("the agent's environment holds no service secrets", async ({ page, service 
   const reply = await botComments(page, 4).first().innerText();
   const addedByMacOs = (name: string) => name.startsWith("__CF_");
   const names = (reply.match(/Environment: (.*)\./)?.[1].split(", ") ?? []).filter((name) => !addedByMacOs(name));
-  expect(names.sort()).toEqual(["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "GH_TOKEN", "HOME", "PATH"]);
+  expect(names.sort()).toEqual(["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "HOME", "PATH"]);
   const agentKey = service.upstream[0]["x-fake-agent-token"];
   expect(agentKey).toBeTruthy();
   expect(agentKey).not.toBe(ANTHROPIC_KEY);

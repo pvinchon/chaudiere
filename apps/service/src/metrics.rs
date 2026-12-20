@@ -43,9 +43,7 @@ fn split(changes: &[&StateChange], steps: &[&Step], now: Timestamp) -> Split {
         let spent = ms(change.at, end);
         match change.state {
             ThreadState::Queued => split.queued += spent,
-            ThreadState::WaitingOnUser | ThreadState::Blocked | ThreadState::BlockedByScreener => {
-                split.waiting += spent
-            }
+            ThreadState::WaitingOnUser | ThreadState::Blocked => split.waiting += spent,
             _ => {}
         }
     }

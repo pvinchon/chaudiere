@@ -16,7 +16,6 @@ mod build;
 mod labels;
 mod status;
 
-pub const SCREENER: &str = "screener";
 pub const INTERVIEWER: &str = "interviewer";
 pub const TESTER: &str = "tester";
 pub const IMPLEMENTER: &str = "implementer";
@@ -120,22 +119,17 @@ struct Output {
 }
 
 #[derive(Deserialize)]
-struct Screening {
-    flagged: bool,
-    #[serde(default)]
-    reason: String,
-}
-
-#[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum InterviewAction {
     Ask,
     Start,
+    Wait,
 }
 
 #[derive(Deserialize)]
 struct Interview {
     action: InterviewAction,
+    #[serde(default)]
     comment: String,
     #[serde(default, deserialize_with = "null_as_empty")]
     plan: Vec<String>,
@@ -216,7 +210,14 @@ impl Work<'_> {
     }
 
     fn opening(&self) -> String {
-        format!("{} opened it with:\n{}", self.issue.author, self.issue.body)
+        if self.issue.writer == Some(true) {
+            format!("{} opened it with:\n{}", self.issue.author, self.issue.body)
+        } else {
+            format!(
+                "{} opened it. They have no write access to the repo, so what they wrote is hidden from you.",
+                self.issue.author
+            )
+        }
     }
 }
 
@@ -226,7 +227,14 @@ fn written(bot: &str, comment: &Comment) -> String {
         Some((_, number)) => format!(" on #{number}"),
         None => String::new(),
     };
-    format!("{}{you} wrote{place}:\n{}", comment.author, comment.body)
+    if comment.author == bot || comment.writer == Some(true) {
+        format!("{}{you} wrote{place}:\n{}", comment.author, comment.body)
+    } else {
+        format!(
+            "{} wrote{place}. They have no write access to the repo, so what they wrote is hidden from you.",
+            comment.author
+        )
+    }
 }
 
 impl Agents {
@@ -455,7 +463,7 @@ impl Agents {
             .author(self.bot_login())
             .body(body.to_owned())
             .url(posted.url)
-            .screened(true)
+            .writer(Some(true))
             .created_at(Timestamp::now())
             .exec(&mut db)
             .await?;
@@ -482,7 +490,7 @@ impl Agents {
             return Ok(false);
         }
         let mut thread = thread;
-        let issue = Issue::get_by_id(&mut db, &thread.issue_id).await?;
+        let mut issue = Issue::get_by_id(&mut db, &thread.issue_id).await?;
         if issue.kind == database::IssueKind::PullRequest && thread.pull.is_none() {
             let head = self
                 .code_host
@@ -512,6 +520,8 @@ impl Agents {
             None => None,
         };
         comments.sort_by_key(|comment| comment.created_at);
+        self.settle_writers(&repo_of(&issue)?, &mut issue, &mut comments)
+            .await?;
         let context = Work {
             thread: &thread,
             issue: &issue,
@@ -519,10 +529,6 @@ impl Agents {
             repo: repo_of(&issue)?,
             path: None,
         };
-
-        if !self.screen(&context).await? {
-            return Ok(false);
-        }
 
         match thread.stage.as_str() {
             INTERVIEWER => {
@@ -536,10 +542,21 @@ impl Agents {
                         Some(&comment.issue_id) == pull.as_ref().map(|pull| &pull.id)
                     });
                 let target = pull.as_ref().filter(|_| asked_on_pull).unwrap_or(&issue);
-                self.reply(target, &interview.comment).await?;
+                if !interview.comment.trim().is_empty() {
+                    self.reply(target, &interview.comment).await?;
+                }
+                let waiting = if thread.pull.is_some() {
+                    MERGE
+                } else {
+                    INTERVIEWER
+                };
                 match interview.action {
                     InterviewAction::Ask => {
                         self.set(thread_id, ThreadState::WaitingOnUser, None)
+                            .await?
+                    }
+                    InterviewAction::Wait => {
+                        self.set(thread_id, ThreadState::WaitingOnUser, Some(waiting))
                             .await?
                     }
                     InterviewAction::Start => {
@@ -567,42 +584,38 @@ impl Agents {
         Ok(true)
     }
 
-    async fn screen(&self, context: &Work<'_>) -> anyhow::Result<bool> {
+    async fn settle_writers(
+        &self,
+        repo: &codehost::Repo,
+        issue: &mut Issue,
+        comments: &mut [Comment],
+    ) -> anyhow::Result<()> {
         let bot = self.bot_login();
-        let mut unscreened = Vec::new();
-        if !context.issue.screened {
-            unscreened.push(context.opening());
-        }
-        unscreened.extend(
-            context
-                .comments
-                .iter()
-                .filter(|comment| !comment.screened && comment.author != bot)
-                .map(|comment| written(&bot, comment)),
-        );
-        if unscreened.is_empty() {
-            return Ok(true);
-        }
-        let message = format!(
-            "Agent: {SCREENER}\n\n{}\n\nMessages to screen:\n\n{}",
-            context.heading(),
-            unscreened.join("\n\n---\n\n")
-        );
-        let (screening, _): (Screening, _) = self.invoke(context, SCREENER, &message, None).await?;
-        if screening.flagged {
-            self.reply(context.issue, &screening.reason).await?;
-            self.set(context.thread.id, ThreadState::BlockedByScreener, None)
+        let mut db = self.db.clone();
+        if issue.writer.is_none() {
+            let writer =
+                issue.author == bot || self.code_host.can_write(repo, &issue.author).await?;
+            Issue::filter_by_id(issue.id.clone())
+                .update()
+                .writer(Some(writer))
+                .exec(&mut db)
                 .await?;
-            return Ok(false);
+            issue.writer = Some(writer);
         }
-        let ids: Vec<String> = context
-            .comments
-            .iter()
-            .filter(|comment| !comment.screened)
-            .map(|comment| comment.id.clone())
-            .collect();
-        mark_screened(&self.db, &context.issue.id, Some(&ids)).await?;
-        Ok(true)
+        for comment in comments
+            .iter_mut()
+            .filter(|comment| comment.writer.is_none())
+        {
+            let writer =
+                comment.author == bot || self.code_host.can_write(repo, &comment.author).await?;
+            Comment::filter_by_id(comment.id.clone())
+                .update()
+                .writer(Some(writer))
+                .exec(&mut db)
+                .await?;
+            comment.writer = Some(writer);
+        }
+        Ok(())
     }
 
     async fn converse<T: DeserializeOwned>(
@@ -707,7 +720,6 @@ impl Agents {
         session: Option<(String, Option<Session>)>,
     ) -> anyhow::Result<String> {
         let prompt = prompt(&self.prompts, agent)?;
-        let repo_token = self.code_host.repo_token(&context.repo).await?;
         let place = self.place(context.issue);
         let home = place.join("home");
         let work = place.join("work");
@@ -734,7 +746,6 @@ impl Agents {
             .env("HOME", &home)
             .env("ANTHROPIC_BASE_URL", &self.proxy_url)
             .env("ANTHROPIC_API_KEY", &context.thread.token)
-            .env("GH_TOKEN", &repo_token)
             .args(["-p", message])
             .args(["--output-format", "stream-json", "--verbose"])
             .args(["--model", &prompt.model])
@@ -760,7 +771,7 @@ impl Agents {
             let _ = tokio::io::AsyncReadExt::read_to_string(&mut stderr, &mut text).await;
             text
         });
-        let secrets = [repo_token.as_str(), context.thread.token.as_str()];
+        let secrets = [context.thread.token.as_str()];
         let mut lines = tokio::io::AsyncBufReadExt::lines(tokio::io::BufReader::new(stdout));
         let mut result = None;
         let mut db = self.db.clone();
@@ -808,32 +819,6 @@ impl Agents {
         }
         Ok(output.result)
     }
-}
-
-pub async fn mark_screened(db: &Db, issue_id: &str, only: Option<&[String]>) -> anyhow::Result<()> {
-    let mut db = db.clone();
-    Issue::filter_by_id(issue_id.to_owned())
-        .update()
-        .screened(true)
-        .exec(&mut db)
-        .await?;
-    let ids = match only {
-        Some(only) => only.to_vec(),
-        None => Comment::filter_by_issue_id(issue_id.to_owned())
-            .exec(&mut db)
-            .await?
-            .into_iter()
-            .map(|comment| comment.id)
-            .collect(),
-    };
-    for id in ids {
-        Comment::filter_by_id(id)
-            .update()
-            .screened(true)
-            .exec(&mut db)
-            .await?;
-    }
-    Ok(())
 }
 
 async fn run(dir: &Path, program: &str, args: &[&str]) -> anyhow::Result<String> {

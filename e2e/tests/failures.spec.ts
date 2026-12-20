@@ -37,7 +37,7 @@ test("closing the issue mid-work cancels the thread and frees the worker, keepin
   await waitForState(page, service, 1, "cancelled", "implementer");
   await expect(thread(page, 1)).toHaveAttribute("title", "Cancelled because #1 was closed.");
   const steps = await issue(page, 1).locator("[data-step]").allTextContents();
-  expect(steps.slice(0, 4)).toEqual(["screener", "interviewer", "tester", "test_reviewer"]);
+  expect(steps.slice(0, 3)).toEqual(["interviewer", "tester", "test_reviewer"]);
   expect(commits(service, "main..chaudiere/1")).toEqual(["Add tests for #1"]);
   await expect(async () => {
     await page.goto(`${service.url}/workers`);

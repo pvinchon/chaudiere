@@ -14,9 +14,7 @@ pub(super) fn state_label(thread: &Thread, now: Timestamp) -> Option<&'static st
         ThreadState::WaitingOnUser if thread.stage == INTERVIEWER => "needs interview",
         ThreadState::WaitingOnUser if thread.stage == MERGE => "needs review",
         ThreadState::WaitingOnUser | ThreadState::Blocked | ThreadState::Crashed => "stuck",
-        ThreadState::BlockedByScreener | ThreadState::Paused | ThreadState::OutOfTokens => {
-            "needs admin"
-        }
+        ThreadState::Paused | ThreadState::OutOfTokens => "needs admin",
         ThreadState::Done => "done",
         ThreadState::Cancelled => return None,
     })

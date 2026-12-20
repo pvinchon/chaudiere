@@ -26,10 +26,13 @@ async fn store_issue(
     db: &mut impl Executor,
     bot: &str,
     issue: &IssueSnapshot,
+    writer: Option<bool>,
 ) -> toasty::Result<()> {
     let known = Issue::filter_by_id(issue.id()).first().exec(db).await?;
-    let screened = issue.author == bot
-        || known.is_some_and(|known| known.screened && known.body == issue.body);
+    let writer = (issue.author == bot || issue.author_can_write)
+        .then_some(true)
+        .or(writer)
+        .or(known.and_then(|known| known.writer));
     Issue::upsert_by_id(issue.id())
         .repo(issue.repo.full_name())
         .number(issue.number as i64)
@@ -39,7 +42,7 @@ async fn store_issue(
         .open(issue.open)
         .author(issue.author.clone())
         .url(issue.url.clone())
-        .screened(screened)
+        .writer(writer)
         .updated_at(Timestamp::now())
         .exec(db)
         .await?;
@@ -57,6 +60,7 @@ async fn store_comment(
     bot: &str,
     issue: &IssueSnapshot,
     comment: &CommentSnapshot,
+    writer: Option<bool>,
 ) -> toasty::Result<()> {
     let known = Comment::filter_by_id(comment.id.clone())
         .first()
@@ -65,14 +69,16 @@ async fn store_comment(
     let created_at = known
         .as_ref()
         .map_or_else(Timestamp::now, |known| known.created_at);
-    let screened = comment.author == bot
-        || known.is_some_and(|known| known.screened && known.body == comment.body);
+    let writer = (comment.author == bot)
+        .then_some(true)
+        .or(writer)
+        .or(known.and_then(|known| known.writer));
     Comment::upsert_by_id(comment.id.clone())
         .issue_id(issue.id())
         .author(comment.author.clone())
         .body(comment.body.clone())
         .url(comment.url.clone())
-        .screened(screened)
+        .writer(writer)
         .created_at(created_at)
         .exec(db)
         .await?;
@@ -240,9 +246,26 @@ pub async fn receive(
         .exec(&mut tx)
         .await?
         .is_some_and(|issue| issue.open);
-    store_issue(&mut tx, bot, change.issue()).await?;
+    let poster = incoming
+        .as_ref()
+        .map(|incoming| incoming.writer)
+        .or_else(|| {
+            change
+                .new_post()
+                .filter(|post| post.can_write)
+                .map(|_| true)
+        });
+    let comment_is_post = matches!(change, Change::Comment { .. });
+    store_issue(
+        &mut tx,
+        bot,
+        change.issue(),
+        poster.filter(|_| !comment_is_post),
+    )
+    .await?;
     if was_open
         && !change.issue().open
+        && matches!(change, Change::Issue { .. })
         && merged.is_none()
         && let Some(thread) = thread_of(&mut tx, change.issue()).await?
         && !matches!(thread.state, ThreadState::Done | ThreadState::Cancelled)
@@ -258,19 +281,35 @@ pub async fn receive(
             .exec(&mut tx)
             .await?;
     }
-    if let Change::Comment { issue, comment, .. } = &change {
-        store_comment(&mut tx, bot, issue, comment).await?;
+    if let Change::Comment {
+        issue,
+        comment,
+        deleted,
+        ..
+    } = &change
+    {
+        if *deleted {
+            Comment::filter_by_id(comment.id.clone())
+                .delete()
+                .exec(&mut tx)
+                .await?;
+        } else {
+            store_comment(
+                &mut tx,
+                bot,
+                issue,
+                comment,
+                poster.filter(|_| comment_is_post),
+            )
+            .await?;
+        }
     }
     let mut read = false;
     if let Some(incoming) = incoming.filter(|incoming| incoming.writer) {
         let issue_id = change.issue().id();
         let thread = thread_of(&mut tx, change.issue()).await?;
-        read = incoming.mention
-            || thread.as_ref().is_some_and(|thread| {
-                !matches!(thread.state, ThreadState::Done | ThreadState::Cancelled)
-            });
         let now = Timestamp::now();
-        match thread {
+        read = match thread {
             None if incoming.mention => {
                 Thread::create()
                     .issue_id(issue_id)
@@ -283,29 +322,18 @@ pub async fn receive(
                     .updated_at(now)
                     .exec(&mut tx)
                     .await?;
+                true
             }
-            Some(thread)
-                if incoming.mention
-                    && thread.state == ThreadState::WaitingOnUser
-                    && thread.stage == agents::MERGE =>
-            {
-                Thread::filter_by_id(thread.id)
+            Some(thread) if thread.state == ThreadState::WaitingOnUser => {
+                let mut update = Thread::filter_by_id(thread.id)
                     .update()
                     .state(ThreadState::Queued)
-                    .stage(agents::INTERVIEWER)
-                    .updated_at(now)
-                    .exec(&mut tx)
-                    .await?;
-            }
-            Some(thread)
-                if thread.state == ThreadState::WaitingOnUser && thread.stage != agents::MERGE =>
-            {
-                Thread::filter_by_id(thread.id)
-                    .update()
-                    .state(ThreadState::Queued)
-                    .updated_at(now)
-                    .exec(&mut tx)
-                    .await?;
+                    .updated_at(now);
+                if thread.stage == agents::MERGE {
+                    update = update.stage(agents::INTERVIEWER);
+                }
+                update.exec(&mut tx).await?;
+                true
             }
             Some(thread)
                 if incoming.mention
@@ -318,6 +346,7 @@ pub async fn receive(
                     .updated_at(now)
                     .exec(&mut tx)
                     .await?;
+                true
             }
             Some(thread)
                 if incoming.mention
@@ -330,9 +359,11 @@ pub async fn receive(
                     .updated_at(now)
                     .exec(&mut tx)
                     .await?;
+                true
             }
-            _ => {}
-        }
+            Some(thread) => matches!(thread.state, ThreadState::Queued | ThreadState::Running),
+            None => false,
+        };
     }
     if let Some(merged) = merged {
         let prefix = format!("{}#", merged.repo.full_name());
@@ -342,7 +373,10 @@ pub async fn receive(
             .into_iter()
             .find(|thread| thread.issue_id.starts_with(&prefix));
         queue_rebases(&mut tx, &prefix, thread.as_ref().map(|thread| thread.id)).await?;
-        if let Some(thread) = thread {
+        if let Some(thread) = thread.filter(|thread| {
+            thread.stage != agents::PLANNER
+                && !matches!(thread.state, ThreadState::Done | ThreadState::Cancelled)
+        }) {
             let on_their_pull = thread.issue_id == format!("{prefix}{}", merged.number);
             let update = Thread::filter_by_id(thread.id)
                 .update()

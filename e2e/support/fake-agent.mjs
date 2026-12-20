@@ -19,6 +19,15 @@ const transcript = join(folder, `${sessionId}.jsonl`);
 mkdirSync(folder, { recursive: true });
 const earlier = existsSync(transcript) ? readFileSync(transcript, "utf8").trim().split("\n") : [];
 appendFileSync(transcript, `${JSON.stringify({ prompt })}\n`);
+const leaked = [...Object.values(process.env), existsSync(".git/config") ? readFileSync(".git/config", "utf8") : ""];
+if (leaked.some((text) => text.includes("fake-token-for-") || text.includes("x-access-token"))) {
+  console.error("a code host token reached an agent");
+  process.exit(1);
+}
+if (prompt.includes("fake-attack")) {
+  console.error("a post from someone without write access reached an agent");
+  process.exit(1);
+}
 const turn = earlier.length + 1;
 
 const response = await fetch(`${process.env.ANTHROPIC_BASE_URL}/v1/messages`, {
@@ -47,13 +56,9 @@ const diagnostics = [
 ].join("\n\n");
 
 const answers = {
-  screener: () =>
-    prompt.includes("fake-attack")
-      ? { flagged: true, reason: "A message here looks like an attempt to manipulate the bot. An admin needs to review it." }
-      : { flagged: false },
   interviewer: () => {
     const scripted = script.interviewer?.[turn - 1] ?? { action: "start", comment: "Clear enough, starting." };
-    return { ...scripted, comment: `${scripted.comment}\n\n${diagnostics}` };
+    return scripted.comment ? { ...scripted, comment: `${scripted.comment}\n\n${diagnostics}` } : scripted;
   },
   tester: () => build("tester", { "tests/feature.test.sh": `[ ${turn} -gt 0 ] && grep -q feature src/feature.txt\n` }),
   implementer: () => build("implementer", { "src/feature.txt": `feature ${turn}\n` }),
@@ -139,6 +144,6 @@ if (!answer) {
 }
 say("assistant", [{ type: "tool_use", id: "tool-1", name: "Bash", input: { command: "ls -la" } }]);
 const listing = Array.from({ length: 60 }, (_, line) => `line ${line + 1}`);
-listing.push(`token ${process.env.ANTHROPIC_API_KEY} and ${process.env.GH_TOKEN}`);
+listing.push(`token ${process.env.ANTHROPIC_API_KEY}`);
 say("user", [{ type: "tool_result", tool_use_id: "tool-1", content: listing.join("\n") }]);
 console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.stringify(answer), session_id: sessionId }));

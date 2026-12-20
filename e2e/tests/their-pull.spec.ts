@@ -38,7 +38,7 @@ test("asked on someone else's PR without an ask, the bot asks what to do, then a
 test("a failing CI run on someone else's PR the bot was never asked about is left alone", async ({ page, service }) => {
   const number = await humanPull(service, "their-feature", "Their feature", { "src/theirs.txt": "theirs\n" });
   await send(service, pullRequestOpened(number, "Their feature"));
-  await send(service, checkSuite("their-feature", "failure"));
+  await send(service, checkSuite("their-feature", "failure", sha(service, "their-feature")));
   await page.waitForTimeout(1_000);
   await issues(page, service);
   await expect(thread(page, number)).toHaveCount(0);
