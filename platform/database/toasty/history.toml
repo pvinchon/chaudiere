@@ -19,3 +19,8 @@ snapshot_name = "0002_snapshot.toml"
 id = 4161631368780214652
 name = "0003_task_branch_and_pull.sql"
 snapshot_name = "0003_snapshot.toml"
+
+[[migrations]]
+id = 2225623664647066012
+name = "0004_task_attempts_and_feedback.sql"
+snapshot_name = "0004_snapshot.toml"

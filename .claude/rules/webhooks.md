@@ -17,4 +17,4 @@ paths:
 - Every delivery id is stored in `events` in the same transaction as its change. A redelivery hits the primary key, is answered `duplicate` and changes nothing.
 - A thread's id is `owner/repo#number`, so issues and pull requests share one numbering, as on GitHub. A comment's id is the vendor's, prefixed (`github:<id>`).
 - Schema changes are Toasty migrations in `platform/database/toasty`, generated with `make database-migration NAME=<what>` and applied by `make database` and by every test service.
-- Live runs point the App's single webhook URL at a cloudflared quick tunnel to their own service. A lock file in the git common dir lets only one live run on the machine hold the URL at a time.
+- Live runs open one cloudflared quick tunnel per worker, to a webhook port every live service of that worker reuses, and point the App's single webhook URL at it. trycloudflare rate-limits new tunnels, so tests never open their own. A lock file in the git common dir lets only one live run on the machine hold the URL at a time.

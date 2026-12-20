@@ -22,6 +22,10 @@ pub struct Task {
 
     pub pull: Option<i64>,
 
+    pub attempts: i64,
+
+    pub feedback: Option<String>,
+
     pub created_at: Timestamp,
 
     pub updated_at: Timestamp,

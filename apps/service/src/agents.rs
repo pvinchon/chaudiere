@@ -11,11 +11,15 @@ use jiff::Timestamp;
 use serde::{Deserialize, de::DeserializeOwned};
 use tokio::sync::Mutex;
 
+mod build;
+
 pub const SCREENER: &str = "screener";
 pub const INTERVIEWER: &str = "interviewer";
 pub const TESTER: &str = "tester";
 pub const IMPLEMENTER: &str = "implementer";
 pub const MERGE: &str = "merge";
+pub const TEST_REVIEWER: &str = "test_reviewer";
+pub const IMPLEMENTATION_REVIEWER: &str = "implementation_reviewer";
 
 #[derive(Clone)]
 pub struct Agents {
@@ -27,6 +31,7 @@ pub struct Agents {
     pub prompts: PathBuf,
     pub data: PathBuf,
     pub running: Arc<Mutex<HashSet<i64>>>,
+    pub retry_cap: i64,
 }
 
 struct Prompt {
@@ -232,7 +237,10 @@ impl Agents {
         let mut db = self.db.clone();
         let task = Task::get_by_id(&mut db, task_id).await?;
         if task.state != TaskState::Queued
-            || !matches!(task.stage.as_str(), INTERVIEWER | TESTER | IMPLEMENTER)
+            || !matches!(
+                task.stage.as_str(),
+                INTERVIEWER | TESTER | IMPLEMENTER | TEST_REVIEWER | IMPLEMENTATION_REVIEWER
+            )
         {
             return Ok(false);
         }
@@ -263,7 +271,7 @@ impl Agents {
 
         match task.stage.as_str() {
             INTERVIEWER => {
-                let interview: Interview = self.converse(&context, INTERVIEWER).await?;
+                let interview: Interview = self.converse(&context, INTERVIEWER, None).await?;
                 self.reply(&thread, &interview.comment).await?;
                 match interview.action {
                     InterviewAction::Ask => {
@@ -274,206 +282,10 @@ impl Agents {
                     }
                 }
             }
-            agent => self.build(&context, agent).await?,
+            TESTER | IMPLEMENTER => self.build(&context, &task.stage).await?,
+            reviewer => self.review(&context, reviewer).await?,
         }
         Ok(true)
-    }
-
-    fn place(&self, thread: &Thread) -> PathBuf {
-        self.data
-            .join(thread.id.replace(|c: char| !c.is_ascii_alphanumeric(), "-"))
-    }
-
-    async fn git(&self, dir: &Path, args: &[&str]) -> anyhow::Result<String> {
-        let name = format!("user.name={}", self.bot_login());
-        let email = format!("user.email={}@users.noreply.github.com", self.bot_login());
-        run(dir, "git", &[&["-c", &name, "-c", &email], args].concat()).await
-    }
-
-    async fn toolchain(&self, work: &Path) -> anyhow::Result<String> {
-        let path = std::env::var("PATH").unwrap_or_default();
-        if !codehost::MISE_CONFIGS
-            .iter()
-            .any(|config| work.join(config).exists())
-        {
-            return Ok(path);
-        }
-        run(work, "mise", &["trust", "--quiet"]).await?;
-        run(work, "mise", &["install", "--quiet"]).await?;
-        let env: std::collections::HashMap<String, String> =
-            serde_json::from_str(&run(work, "mise", &["env", "--json"]).await?)?;
-        Ok(env.get("PATH").cloned().unwrap_or(path))
-    }
-
-    async fn build(&self, context: &Work<'_>, agent: &str) -> anyhow::Result<()> {
-        let task = context.task;
-        let work = self.place(context.thread).join("work");
-        let base = self.code_host.default_branch(&context.repo).await?;
-        let branch = task
-            .branch
-            .clone()
-            .unwrap_or_else(|| format!("chaudiere/{}", context.thread.number));
-        let token = self.code_host.repo_token(&context.repo).await?;
-        let url = self.code_host.clone_url(&context.repo, &token).await;
-        if work.join(".git").exists() {
-            self.git(&work, &["remote", "set-url", "origin", &url])
-                .await?;
-            self.git(&work, &["fetch", "-q", "origin"]).await?;
-        } else {
-            std::fs::create_dir_all(&work)?;
-            self.git(&work, &["clone", "-q", &url, "."]).await?;
-        }
-        let local = format!("refs/heads/{branch}");
-        let remote = format!("refs/remotes/origin/{branch}");
-        if self
-            .git(&work, &["rev-parse", "-q", "--verify", &local])
-            .await
-            .is_ok()
-        {
-            self.git(&work, &["checkout", "-q", &branch]).await?;
-        } else if self
-            .git(&work, &["rev-parse", "-q", "--verify", &remote])
-            .await
-            .is_ok()
-        {
-            self.git(
-                &work,
-                &["checkout", "-q", "-B", &branch, &format!("origin/{branch}")],
-            )
-            .await?;
-        } else {
-            self.git(
-                &work,
-                &["checkout", "-q", "-B", &branch, &format!("origin/{base}")],
-            )
-            .await?;
-        }
-        let before = self.git(&work, &["rev-parse", "HEAD"]).await?;
-        let files: Vec<String> = self
-            .git(&work, &["ls-files"])
-            .await?
-            .lines()
-            .map(str::to_owned)
-            .collect();
-        let missing: Vec<codehost::Check> = codehost::checks(&files)
-            .into_iter()
-            .filter(|check| !check.present)
-            .collect();
-        let tooled = Work {
-            path: Some(self.toolchain(&work).await?),
-            ..context.clone()
-        };
-        let built: Built = self.converse(&tooled, agent).await?;
-        if !built.done {
-            return self.blocked(context, &built.problem, &missing).await;
-        }
-        self.git(&work, &["add", "-A"]).await?;
-        if !self
-            .git(&work, &["status", "--porcelain"])
-            .await?
-            .trim()
-            .is_empty()
-        {
-            let message = match agent {
-                TESTER => format!("Add tests for #{}", context.thread.number),
-                _ => format!("Implement #{}", context.thread.number),
-            };
-            self.git(&work, &["commit", "-q", "-m", &message]).await?;
-        }
-        if self.git(&work, &["rev-parse", "HEAD"]).await? == before {
-            let problem = format!("the {agent} finished without changing anything");
-            return self.blocked(context, &problem, &missing).await;
-        }
-        self.git(&work, &["push", "-q", "origin", &branch]).await?;
-
-        let mut db = self.db.clone();
-        let pull = match task.pull {
-            Some(pull) => pull,
-            None => {
-                let opened = self
-                    .code_host
-                    .open_pull(
-                        &context.repo,
-                        &branch,
-                        &base,
-                        &context.thread.title,
-                        &format!(
-                            "Closes #{}.\n\nOpened by {} for #{}.",
-                            context.thread.number,
-                            self.bot_login(),
-                            context.thread.number
-                        ),
-                    )
-                    .await?;
-                let pull_id = format!("{}#{}", context.thread.repo, opened.number);
-                Thread::upsert_by_id(pull_id)
-                    .repo(context.thread.repo.clone())
-                    .number(opened.number as i64)
-                    .kind(database::ThreadKind::PullRequest)
-                    .title(context.thread.title.clone())
-                    .body(format!("Closes #{}.", context.thread.number))
-                    .open(true)
-                    .author(self.bot_login())
-                    .url(opened.url.clone())
-                    .screened(true)
-                    .updated_at(Timestamp::now())
-                    .exec(&mut db)
-                    .await?;
-                self.reply(
-                    context.thread,
-                    &format!("I opened {} to work on this.", opened.url),
-                )
-                .await?;
-                opened.number as i64
-            }
-        };
-        Task::filter_by_id(task.id)
-            .update()
-            .branch(Some(branch))
-            .pull(Some(pull))
-            .exec(&mut db)
-            .await?;
-        let pull_thread =
-            Thread::get_by_id(&mut db, &format!("{}#{pull}", context.thread.repo)).await?;
-        let who = match agent {
-            TESTER => "Tests",
-            _ => "Implementation",
-        };
-        self.reply(&pull_thread, &format!("**{who}**: {}", built.summary))
-            .await?;
-        match agent {
-            TESTER => {
-                self.set(task.id, TaskState::Queued, Some(IMPLEMENTER))
-                    .await
-            }
-            _ => {
-                self.set(task.id, TaskState::WaitingOnUser, Some(MERGE))
-                    .await
-            }
-        }
-    }
-
-    async fn blocked(
-        &self,
-        context: &Work<'_>,
-        problem: &str,
-        missing: &[codehost::Check],
-    ) -> anyhow::Result<()> {
-        let mut comment = format!("I could not finish this: {problem}");
-        if !missing.is_empty() {
-            comment.push_str("\n\nThis repo is missing what I rely on:\n");
-            for check in missing {
-                comment.push_str(&format!(
-                    "\n- **{}**: expected {}",
-                    check.name, check.expected
-                ));
-            }
-        }
-        comment.push_str(
-            "\n\nTo fix it, sort out the above in the repo, then mention me here and I will try again.",
-        );
-        self.reply(context.thread, &comment).await?;
-        self.set(context.task.id, TaskState::Blocked, None).await
     }
 
     async fn screen(&self, context: &Work<'_>) -> anyhow::Result<bool> {
@@ -518,6 +330,7 @@ impl Agents {
         &self,
         context: &Work<'_>,
         agent: &str,
+        extra: Option<String>,
     ) -> anyhow::Result<T> {
         let mut db = self.db.clone();
         let key = format!("{}:{agent}", context.thread.id);
@@ -547,7 +360,11 @@ impl Agents {
                 parts.join("\n\n")
             }
         };
-        let message = format!("Agent: {agent}\n\n{body}");
+        let mut message = format!("Agent: {agent}\n\n{body}");
+        if let Some(extra) = extra {
+            message.push_str("\n\n");
+            message.push_str(&extra);
+        }
         let (answer, _) = self
             .invoke(context, agent, &message, Some((key, previous)))
             .await?;
@@ -626,7 +443,10 @@ impl Agents {
         if let Some(previous) = previous {
             command.args(["--resume", &previous.session_id]);
         }
-        if matches!(agent, TESTER | IMPLEMENTER) {
+        if matches!(
+            agent,
+            TESTER | IMPLEMENTER | TEST_REVIEWER | IMPLEMENTATION_REVIEWER
+        ) {
             command.args(["--permission-mode", "bypassPermissions"]);
         }
         let output = command.output().await?;

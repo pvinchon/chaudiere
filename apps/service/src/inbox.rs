@@ -149,6 +149,7 @@ pub async fn receive(
                     .thread_id(thread_id)
                     .state(TaskState::Queued)
                     .stage(agents::INTERVIEWER)
+                    .attempts(0)
                     .token(agents::token())
                     .created_at(now)
                     .updated_at(now)

@@ -1,7 +1,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import { closeSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { root, startService } from "../support/service.ts";
+import { freePort, root, startService } from "../support/service.ts";
 import { pointWebhookAt } from "./app.ts";
 
 const lockPath = () =>
@@ -55,7 +55,7 @@ export async function openTunnel(port: number) {
   const deadline = Date.now() + 90_000;
   while (Date.now() < deadline) {
     const status = await fetch(`${url}/webhooks/github`, { method: "POST" }).then((r) => r.status, () => 0);
-    if (status === 401) break;
+    if (status === 401 || status === 502) break;
     await new Promise((r) => setTimeout(r, 2_000));
   }
   return {
@@ -66,24 +66,33 @@ export async function openTunnel(port: number) {
   };
 }
 
+let shared: Promise<{ port: number; url: string }> | undefined;
+
+function sharedTunnel() {
+  shared ??= (async () => {
+    const release = await takeLiveLock();
+    const port = await freePort();
+    const tunnel = await openTunnel(port);
+    process.on("exit", () => {
+      tunnel.close();
+      release();
+    });
+    await pointWebhookAt(`${tunnel.url}/webhooks/github`);
+    return { port, url: tunnel.url };
+  })();
+  return shared;
+}
+
 export async function liveService(env: Record<string, string> = {}) {
-  const release = await takeLiveLock();
+  const tunnel = await sharedTunnel();
   const service = await startService({
     env: {
       CODE_HOST: "github",
       GITHUB_WEBHOOK_SECRET: process.env.GITHUB_WEBHOOK_SECRET ?? "",
       GITHUB_APP_SLUG: process.env.GITHUB_APP_SLUG ?? "",
+      WEBHOOK_PORT: String(tunnel.port),
       ...env,
     },
   });
-  const tunnel = await openTunnel(Number(new URL(service.webhookUrl).port));
-  await pointWebhookAt(`${tunnel.url}/webhooks/github`);
-  return {
-    service,
-    stop: async () => {
-      tunnel.close();
-      await service.stop();
-      release();
-    },
-  };
+  return { service, stop: () => service.stop() };
 }

@@ -14,7 +14,7 @@ jobs:
       - run: "true"
 `;
 
-test("Claude writes the tests and the change, and the bot opens a PR with progress comments", async ({ page }) => {
+test("Claude writes the tests and the change, reviewers approve each, and the bot opens a PR with progress comments", async ({ page }) => {
   test.setTimeout(25 * 60_000);
   const org = process.env.TEST_ORG;
   const bot = process.env.GITHUB_APP_SLUG;
@@ -45,10 +45,13 @@ test("Claude writes the tests and the change, and the bot opens a PR with progre
     const [pull] = await pulls(repo);
     expect(pull.head.ref).toBe(`chaudiere/${issue.number}`);
     const messages = (await pullCommits(repo, pull.number)).map((c) => c.commit.message);
-    expect(messages).toEqual([`Add tests for #${issue.number}`, `Implement #${issue.number}`]);
+    expect(messages[0]).toBe(`Add tests for #${issue.number}`);
+    expect(messages.at(-1)).toBe(`Implement #${issue.number}`);
     const progress = (await comments(repo, pull.number)).filter((c) => c.user.login === `${bot}[bot]`).map((c) => c.body);
     expect(progress.some((body) => body.startsWith("**Tests**"))).toBe(true);
     expect(progress.some((body) => body.startsWith("**Implementation**"))).toBe(true);
+    expect(progress.some((body) => body.startsWith("**Test review**: approved"))).toBe(true);
+    expect(progress.at(-1)).toMatch(/^\*\*Implementation review\*\*: approved/);
     const onIssue = (await comments(repo, issue.number)).map((c) => c.body);
     expect(onIssue.some((body) => body.includes(pull.html_url))).toBe(true);
 

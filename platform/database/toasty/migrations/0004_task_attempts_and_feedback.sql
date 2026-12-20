@@ -1,0 +1,2 @@
+ALTER TABLE "tasks" ADD COLUMN "attempts" BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE "tasks" ADD COLUMN "feedback" TEXT;

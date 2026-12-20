@@ -55,6 +55,10 @@ async fn main() {
         ),
         data,
         running: Default::default(),
+        retry_cap: std::env::var("RETRY_CAP")
+            .ok()
+            .and_then(|cap| cap.parse().ok())
+            .unwrap_or(3),
     };
     let secret = webhooks::WebhookSecret(required("GITHUB_WEBHOOK_SECRET"));
     tokio::spawn(topcoat::serve(

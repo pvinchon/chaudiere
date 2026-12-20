@@ -82,7 +82,7 @@ export async function startService({
     stdio: "pipe",
   });
   const port = await freePort();
-  const webhookPort = await freePort();
+  const webhookPort = extra.WEBHOOK_PORT ? Number(extra.WEBHOOK_PORT) : await freePort();
   const url = `http://127.0.0.1:${port}`;
   const anthropic = await fakeAnthropic();
   const data = mkdtempSync(join(tmpdir(), "chaudiere-e2e-"));

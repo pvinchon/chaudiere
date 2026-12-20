@@ -1,18 +1,23 @@
 ---
 paths:
   - "apps/service/src/agents.rs"
+  - "apps/service/src/agents/build.rs"
   - "platform/codehost/src/fake.rs"
   - "prompts/tester.md"
   - "prompts/implementer.md"
+  - "prompts/test_reviewer.md"
+  - "prompts/implementation_reviewer.md"
   - "e2e/support/fake-host.ts"
   - "e2e/tests/build.spec.ts"
+  - "e2e/tests/review.spec.ts"
 ---
 
 # Building to a PR
 
-- After the interview a task runs the tester, then the implementer, each in the thread's own checkout on branch `chaudiere/<issue number>`, cut from the repo's default branch. The checkout is reused between steps; its remote URL is refreshed with a new repo-scoped token each time.
-- Before an agent edits code, the service runs `mise trust` and `mise install` when the repo has a mise config, and gives the agent mise's `PATH`. Agents that edit code run with permission prompts bypassed; sandboxing comes later.
-- Agents never commit, push or call the code host. The service commits each step's changes (`Add tests for #n`, `Implement #n`) as the bot, pushes, opens the PR after the first push, links it from the issue and posts each step's summary on the PR. After the implementer the task waits on the user to merge.
-- An agent that answers `done: false`, or a step that changes nothing, blocks the task with a comment giving the agent's problem, the repo health checks that fail and how to fix them. A mention on a blocked or crashed task retries its stage.
+- After the interview a task runs tester, test reviewer, implementer, implementation reviewer, each in the thread's own checkout on branch `chaudiere/<issue number>`, cut from the repo's default branch. The checkout is reused between steps; its remote URL is refreshed with a new repo-scoped token each time.
+- Before an agent works in the checkout, the service runs `mise trust` and `mise install` when the repo has a mise config, and gives the agent mise's `PATH`. Those agents run with permission prompts bypassed; sandboxing comes later.
+- Agents never commit, push or call the code host. The service commits each build step's changes (`Add tests for #n`, `Implement #n`) as the bot, pushes, opens the PR after the first push, links it from the issue and posts every step's summary or verdict on the PR. A reviewer's checkout is reset after it runs.
+- Reviewers get the diff against the default branch and answer `approved` and `reasons`. A rejection sends the work back to its builder with the reasons as feedback; an implementer that touches a file the tester committed is refused the same way, without committing. After `RETRY_CAP` attempts the bot asks the user on the issue and waits; their reply resumes the builder. After the implementation is approved the task waits on the user to merge.
+- An agent that answers `done: false`, or a build step that changes nothing, blocks the task with a comment giving the agent's problem, the repo health checks that fail and how to fix them. A mention on a blocked or crashed task retries its stage.
 - Errors from git are stored with any `x-access-token` in them redacted.
 - The fake code host keeps real bare git repos under `DATA_DIR/fake-remotes` and records pull requests in memory (`GET /_fake/pulls`). Every e2e test gets a healthy `acme/app` seeded by default; `test.use({ repoPaths })` seeds something else.

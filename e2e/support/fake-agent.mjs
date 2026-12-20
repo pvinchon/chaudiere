@@ -53,8 +53,11 @@ const answers = {
     const scripted = script.interviewer?.[turn - 1] ?? { action: "start", comment: "Clear enough, starting." };
     return { ...scripted, comment: `${scripted.comment}\n\n${diagnostics}` };
   },
-  tester: () => build("tester", { "tests/feature.test.sh": "grep -q feature src/feature.txt\n" }),
-  implementer: () => build("implementer", { "src/feature.txt": "feature\n" }),
+  tester: () => build("tester", { "tests/feature.test.sh": `[ ${turn} -gt 0 ] && grep -q feature src/feature.txt\n` }),
+  implementer: () => build("implementer", { "src/feature.txt": `feature ${turn}\n` }),
+  test_reviewer: () => script.test_reviewer?.[turn - 1] ?? { approved: true, reasons: "The tests cover the goal." },
+  implementation_reviewer: () =>
+    script.implementation_reviewer?.[turn - 1] ?? { approved: true, reasons: "The change meets the goal." },
 };
 
 function build(role, files) {

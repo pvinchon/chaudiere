@@ -13,7 +13,7 @@ test("after the interview a PR is opened with test and implementation commits an
   expect(files(service, "chaudiere/1")).toEqual(expect.arrayContaining(["tests/feature.test.sh", "src/feature.txt"]));
 
   await expect(task(page, 1).locator("[data-pull]")).toHaveText(`PR #${pull.number}`);
-  await expect(thread(page, 1).locator("[data-step]")).toHaveText(["screener", "interviewer", "tester", "implementer"]);
+  await expect(thread(page, 1).locator("[data-step]")).toHaveText(["screener", "interviewer", "tester", "test_reviewer", "implementer", "implementation_reviewer"]);
   await expect(botComments(page, 1).last()).toContainText(`pull/${pull.number}`);
   await expect(botComments(page, pull.number)).toContainText([
     "**Tests**: The fake tester wrote tests/feature.test.sh.",
