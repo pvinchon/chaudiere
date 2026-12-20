@@ -6,7 +6,7 @@ use toasty::Executor;
 use crate::agents::{self, Agents};
 
 pub enum Receipt {
-    Stored,
+    Stored { read: bool },
     Duplicate,
 }
 
@@ -184,7 +184,7 @@ pub async fn receive_ci(db: &Db, delivery_id: &str, ci: CiResult) -> toasty::Res
         }
     }
     tx.commit().await?;
-    Ok(Receipt::Stored)
+    Ok(Receipt::Stored { read: false })
 }
 
 pub async fn receive(
@@ -210,7 +210,7 @@ pub async fn receive(
     }
     let Some(change) = change else {
         tx.commit().await?;
-        return Ok(Receipt::Stored);
+        return Ok(Receipt::Stored { read: false });
     };
     let was_open = Issue::filter_by_id(change.issue().id())
         .first()
@@ -238,9 +238,14 @@ pub async fn receive(
     if let Change::Comment { issue, comment, .. } = &change {
         store_comment(&mut tx, bot, issue, comment).await?;
     }
+    let mut read = false;
     if let Some(incoming) = incoming.filter(|incoming| incoming.writer) {
         let issue_id = change.issue().id();
         let thread = thread_of(&mut tx, change.issue()).await?;
+        read = incoming.mention
+            || thread.as_ref().is_some_and(|thread| {
+                !matches!(thread.state, ThreadState::Done | ThreadState::Cancelled)
+            });
         let now = Timestamp::now();
         match thread {
             None if incoming.mention => {
@@ -331,5 +336,5 @@ pub async fn receive(
         }
     }
     tx.commit().await?;
-    Ok(Receipt::Stored)
+    Ok(Receipt::Stored { read })
 }

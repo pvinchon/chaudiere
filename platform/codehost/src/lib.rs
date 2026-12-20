@@ -5,7 +5,7 @@ pub mod github_webhook;
 mod health;
 
 pub use change::{
-    Change, CiResult, CommentSnapshot, IssueKind, IssueSnapshot, Merged, Post, mentions,
+    Change, CiResult, CommentSnapshot, IssueKind, IssueSnapshot, Merged, Post, Target, mentions,
 };
 pub use fake::{Fake, FakePull};
 pub use github::GitHub;
@@ -113,6 +113,16 @@ impl CodeHost {
             CodeHost::GitHub(github) => github.close_issue(repo, number).await,
             CodeHost::Fake(fake) => {
                 fake.close_issue(repo, number);
+                Ok(())
+            }
+        }
+    }
+
+    pub async fn react(&self, repo: &Repo, target: &Target) -> anyhow::Result<()> {
+        match self {
+            CodeHost::GitHub(github) => github.react(repo, target).await,
+            CodeHost::Fake(fake) => {
+                fake.react(repo, target);
                 Ok(())
             }
         }

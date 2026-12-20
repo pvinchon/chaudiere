@@ -73,6 +73,10 @@ export async function checkConclusions(repo: string, ref: string): Promise<(stri
   return check_runs.map((run: { conclusion: string | null }) => run.conclusion);
 }
 
+export async function reactions(repo: string, number: number): Promise<{ content: string; user: { login: string } }[]> {
+  return (await call("GET", `/repos/${org()}/${repo}/issues/${number}/reactions`)).json();
+}
+
 export async function mergePull(repo: string, number: number) {
   const response = await call("PUT", `/repos/${org()}/${repo}/pulls/${number}/merge`, { merge_method: "squash" });
   if (!response.ok) throw new Error(`merging failed: ${response.status} ${await response.text()}`);

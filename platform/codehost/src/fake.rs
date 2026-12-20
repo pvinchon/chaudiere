@@ -7,7 +7,7 @@ use std::{
 use anyhow::{Context, bail};
 use serde::Serialize;
 
-use crate::{Posted, Pull, Repo};
+use crate::{Posted, Pull, Repo, Target};
 
 struct SeededRepo {
     repo: Repo,
@@ -32,6 +32,7 @@ pub struct Fake {
     pulls: Arc<Mutex<Vec<FakePull>>>,
     ci_logs: Arc<Mutex<Vec<(String, String, String)>>>,
     closed: Arc<Mutex<Vec<String>>>,
+    reactions: Arc<Mutex<Vec<String>>>,
 }
 
 const FIRST_PULL: u64 = 1000;
@@ -61,6 +62,7 @@ impl Fake {
             pulls: Default::default(),
             ci_logs: Default::default(),
             closed: Default::default(),
+            reactions: Default::default(),
         }
     }
 
@@ -207,6 +209,18 @@ impl Fake {
             .lock()
             .unwrap()
             .push(format!("{}#{number}", repo.full_name()));
+    }
+
+    pub fn react(&self, repo: &Repo, target: &Target) {
+        let on = match target {
+            Target::Issue(number) => format!("{}#{number}", repo.full_name()),
+            Target::Comment(id) => id.clone(),
+        };
+        self.reactions.lock().unwrap().push(on);
+    }
+
+    pub fn reactions(&self) -> Vec<String> {
+        self.reactions.lock().unwrap().clone()
     }
 
     pub fn closed(&self) -> Vec<String> {

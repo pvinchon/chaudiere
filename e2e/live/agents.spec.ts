@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { comments, createRepo, deleteRepo, openIssue } from "./github.ts";
+import { comments, createRepo, deleteRepo, openIssue, reactions } from "./github.ts";
 import { repoName } from "./run.ts";
 import { liveService } from "./tunnel.ts";
 
@@ -36,6 +36,9 @@ test("mentioning the bot on GitHub gets the interviewer's reply from Claude, on 
     await expect(async () => {
       expect((await botReplies(repo, issue.number)).length).toBeGreaterThanOrEqual(1);
     }).toPass({ timeout: 5 * 60_000, intervals: [5_000] });
+    expect(await reactions(repo, issue.number)).toContainEqual(
+      expect.objectContaining({ content: "eyes", user: expect.objectContaining({ login: `${bot}[bot]` }) }),
+    );
     const [reply] = await botReplies(repo, issue.number);
     expect(reply.body.length).toBeGreaterThan(20);
     await page.goto(`${service.url}/issues`);

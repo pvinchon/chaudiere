@@ -41,6 +41,7 @@ async fn github(cx: &Cx, body: Bytes) -> Result<&'static str> {
     let agents = context::<Agents>(cx);
     let ci =
         github_webhook::parse_ci(event, &body).map_err(|error| bad_request(error.to_string()))?;
+    let mut target = None;
     let receipt = match ci {
         Some(ci) => inbox::receive_ci(&agents.db, delivery, ci).await?,
         None => {
@@ -52,11 +53,23 @@ async fn github(cx: &Cx, body: Bytes) -> Result<&'static str> {
             let merged = github_webhook::parse_merge(event, &body)
                 .map_err(|error| bad_request(error.to_string()))?;
             let bot = agents.bot_login();
+            target = change
+                .as_ref()
+                .map(|change| (change.issue().repo.clone(), change.target()));
             inbox::receive(&agents.db, &bot, incoming, delivery, event, change, merged).await?
         }
     };
     match receipt {
-        Receipt::Stored => {
+        Receipt::Stored { read } => {
+            if read
+                && let Some((repo, target)) = &target
+                && let Err(error) = agents.code_host.react(repo, target).await
+            {
+                eprintln!(
+                    "could not react to {target:?} in {}: {error:#}",
+                    repo.full_name()
+                );
+            }
             agents.kick();
             Ok("stored")
         }

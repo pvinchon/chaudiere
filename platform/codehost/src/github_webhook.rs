@@ -112,9 +112,9 @@ fn snapshot(repository: Repository, issue: Issue, kind: IssueKind) -> IssueSnaps
     }
 }
 
-fn comment(comment: Comment) -> CommentSnapshot {
+fn comment(comment: Comment, prefix: &str) -> CommentSnapshot {
     CommentSnapshot {
-        id: format!("github:{}", comment.id),
+        id: format!("{prefix}{}", comment.id),
         author: comment.user.login,
         body: comment.body,
         url: comment.html_url,
@@ -226,14 +226,14 @@ pub fn parse(event: &str, body: &[u8]) -> anyhow::Result<Option<Change>> {
             Some(Change::Comment {
                 issue: snapshot(repository, issue, kind),
                 created: created(&action, &body),
-                comment: comment(body),
+                comment: comment(body, "github:"),
             })
         }
         ("pull_request_review_comment", _, Some(pull), Some(body)) if action != "deleted" => {
             Some(Change::Comment {
                 issue: snapshot(repository, pull, IssueKind::PullRequest),
                 created: created(&action, &body),
-                comment: comment(body),
+                comment: comment(body, "github:review:"),
             })
         }
         _ => None,
@@ -244,6 +244,7 @@ pub fn parse(event: &str, body: &[u8]) -> anyhow::Result<Option<Change>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Target;
 
     const REPOSITORY: &str = r#""repository": {"name": "app", "owner": {"login": "acme"}}"#;
 
@@ -355,6 +356,18 @@ mod tests {
         assert_eq!(issue.kind, IssueKind::PullRequest);
         assert_eq!(comment.id, "github:99");
         assert_eq!(comment.body, "Looks good");
+    }
+
+    #[test]
+    fn a_review_comment_is_told_apart_from_a_conversation_comment() {
+        let body = format!(
+            r#"{{"action": "created", "pull_request": {}, "comment": {{"id": 42, "user": {{"login": "bob"}}, "body": "Nit", "html_url": "u"}}, {REPOSITORY}}}"#,
+            issue("")
+        );
+        let change = parse("pull_request_review_comment", body.as_bytes())
+            .unwrap()
+            .unwrap();
+        assert_eq!(change.target(), Target::Comment("github:review:42".into()));
     }
 
     #[test]

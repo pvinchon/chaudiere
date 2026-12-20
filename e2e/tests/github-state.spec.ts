@@ -28,7 +28,7 @@ test("issues, pull requests and comments appear on the dashboard", async ({ page
   const pull = page.locator('[data-issue="acme/app#2"]');
   await expect(pull).toContainText("Pull request");
   await expect(pull.locator('[data-comment="github:21"]')).toContainText("Ready for review");
-  await expect(pull.locator('[data-comment="github:22"]')).toContainText("Rename this variable");
+  await expect(pull.locator('[data-comment="github:review:22"]')).toContainText("Rename this variable");
 });
 
 test("the same delivery arriving twice is stored once", async ({ page, service }) => {

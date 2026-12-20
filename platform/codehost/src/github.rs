@@ -5,7 +5,7 @@ use jsonwebtoken::EncodingKey;
 use octocrab::{Octocrab, models::AppId};
 use serde::Deserialize;
 
-use crate::{Posted, Pull, Repo};
+use crate::{Posted, Pull, Repo, Target};
 
 #[derive(Clone)]
 pub struct GitHub {
@@ -209,6 +209,25 @@ impl GitHub {
                 format!("/repos/{}/{}/issues/{number}", repo.owner, repo.name),
                 Some(&serde_json::json!({ "state": "closed", "state_reason": "completed" })),
             )
+            .await?;
+        Ok(())
+    }
+
+    pub async fn react(&self, repo: &Repo, target: &Target) -> anyhow::Result<()> {
+        let client = self.installation_for(repo).await?;
+        let base = format!("/repos/{}/{}", repo.owner, repo.name);
+        let route = match target {
+            Target::Issue(number) => format!("{base}/issues/{number}/reactions"),
+            Target::Comment(id) => match id.strip_prefix("github:review:") {
+                Some(id) => format!("{base}/pulls/comments/{id}/reactions"),
+                None => format!(
+                    "{base}/issues/comments/{}/reactions",
+                    id.trim_start_matches("github:")
+                ),
+            },
+        };
+        let _: serde_json::Value = client
+            .post(route, Some(&serde_json::json!({ "content": "eyes" })))
             .await?;
         Ok(())
     }

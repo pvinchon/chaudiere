@@ -82,3 +82,7 @@ export function isAncestor(service: Service, older: string, newer: string, owner
     return false;
   }
 }
+
+export async function reactions(service: Service): Promise<string[]> {
+  return (await fetch(`${service.url}/_fake/reactions`)).json();
+}

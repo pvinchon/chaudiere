@@ -66,7 +66,20 @@ pub enum Change {
     },
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    Issue(u64),
+    Comment(String),
+}
+
 impl Change {
+    pub fn target(&self) -> Target {
+        match self {
+            Change::Issue { issue, .. } => Target::Issue(issue.number),
+            Change::Comment { comment, .. } => Target::Comment(comment.id.clone()),
+        }
+    }
+
     pub fn issue(&self) -> &IssueSnapshot {
         match self {
             Change::Issue { issue, .. } | Change::Comment { issue, .. } => issue,
