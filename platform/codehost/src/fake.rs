@@ -125,6 +125,39 @@ impl Fake {
         }
     }
 
+    pub fn seed_pull(
+        &self,
+        repo: &Repo,
+        head: &str,
+        title: &str,
+        files: &[(String, String)],
+    ) -> anyhow::Result<Pull> {
+        let remote = self.remote(repo);
+        let draft = self.root.join("drafts").join(&repo.owner).join(head);
+        let url = remote.to_string_lossy().into_owned();
+        std::fs::create_dir_all(&draft)?;
+        git(&draft, &["clone", "-q", &url, "."])?;
+        git(&draft, &["checkout", "-q", "-b", head])?;
+        for (path, content) in files {
+            let file = draft.join(path);
+            std::fs::create_dir_all(file.parent().context("a path has no folder")?)?;
+            std::fs::write(file, content)?;
+        }
+        git(&draft, &["add", "-A"])?;
+        git(&draft, &["commit", "-q", "-m", "Human work"])?;
+        git(&draft, &["push", "-q", "origin", head])?;
+        std::fs::remove_dir_all(&draft)?;
+        Ok(self.open_pull(repo, head, "main", title, ""))
+    }
+
+    pub fn pull_head(&self, repo: &Repo, number: u64) -> anyhow::Result<String> {
+        self.pulls()
+            .into_iter()
+            .find(|pull| pull.repo == repo.full_name() && pull.number == number)
+            .map(|pull| pull.head)
+            .context("no such pull request")
+    }
+
     pub fn open_pull(&self, repo: &Repo, head: &str, base: &str, title: &str, body: &str) -> Pull {
         let mut pulls = self.pulls.lock().unwrap();
         let number = FIRST_PULL + pulls.len() as u64;

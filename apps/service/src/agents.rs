@@ -280,12 +280,25 @@ impl Agents {
             .updated_at(Timestamp::now())
             .exec(&mut db)
             .await?;
-        let task = Task::get_by_id(&mut db, task_id).await?;
+        let mut task = Task::get_by_id(&mut db, task_id).await?;
         let thread = Thread::get_by_id(&mut db, &task.thread_id).await?;
+        if thread.kind == database::ThreadKind::PullRequest && task.pull.is_none() {
+            let head = self
+                .code_host
+                .pull_head(&repo_of(&thread)?, thread.number as u64)
+                .await?;
+            Task::filter_by_id(task_id)
+                .update()
+                .branch(Some(head))
+                .pull(Some(thread.number))
+                .exec(&mut db)
+                .await?;
+            task = Task::get_by_id(&mut db, task_id).await?;
+        }
         let mut comments = Comment::filter_by_thread_id(thread.id.clone())
             .exec(&mut db)
             .await?;
-        let pull = match task.pull {
+        let pull = match task.pull.filter(|pull| *pull != thread.number) {
             Some(pull) => {
                 let pull = Thread::get_by_id(&mut db, &format!("{}#{pull}", thread.repo)).await?;
                 comments.extend(

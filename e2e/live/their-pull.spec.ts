@@ -1,0 +1,44 @@
+import { expect, test } from "@playwright/test";
+import { putFiles } from "./app.ts";
+import { branchWithFile, commentOn, createRepo, deleteRepo, openPull, pullCommits } from "./github.ts";
+import { repoName } from "./run.ts";
+import { settled } from "./tasks.ts";
+import { liveService } from "./tunnel.ts";
+
+test("asked on a human's PR, Claude's commits go on top of theirs without rewriting them", async ({ page }) => {
+  test.setTimeout(30 * 60_000);
+  const org = process.env.TEST_ORG;
+  const bot = process.env.GITHUB_APP_SLUG;
+  const repo = repoName("theirs");
+  await createRepo(repo);
+  await putFiles(repo, { "mise.toml": "[tools]\n", ".github/workflows/ci.yml": "name: CI\non: workflow_dispatch\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: \"true\"\n" });
+  const theirs = await branchWithFile(repo, "their-greeting", "greet.sh", '#!/bin/sh\necho "Hi"\n');
+  const pull = await openPull(repo, "their-greeting", "Add a greeting script");
+  const { service, stop } = await liveService({
+    AGENT_COMMAND: "claude",
+    ANTHROPIC_UPSTREAM: "https://api.anthropic.com",
+    CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN ?? "",
+  });
+  try {
+    await commentOn(
+      repo,
+      pull.number,
+      `@${bot} Please make \`greet.sh\` print \`Hi, <name>!\` when given a name as its first argument, and add a shell test under \`tests/\`. Go ahead without questions.`,
+    );
+    const thread = `${org}/${repo}#${pull.number}`;
+    for (let answers = 0; answers < 3; answers++) {
+      const task = await settled(page, service.url, thread, (state) => state === "waiting_on_user", 20 * 60_000);
+      if ((await task.getAttribute("data-stage")) === "merge") break;
+      await commentOn(repo, pull.number, "Yes, go ahead exactly as described.");
+      await page.waitForTimeout(10_000);
+    }
+    const listed = await pullCommits(repo, pull.number);
+    expect(listed[0].sha).toBe(theirs);
+    expect(listed.length).toBeGreaterThanOrEqual(3);
+    expect(listed.at(-1)?.commit.message).toBe(`Implement #${pull.number}`);
+    await page.goto(`${pull.html_url}/commits`);
+  } finally {
+    await stop();
+    await deleteRepo(repo);
+  }
+});

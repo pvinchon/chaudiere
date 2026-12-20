@@ -101,6 +101,13 @@ impl CodeHost {
         }
     }
 
+    pub async fn pull_head(&self, repo: &Repo, number: u64) -> anyhow::Result<String> {
+        match self {
+            CodeHost::GitHub(github) => github.pull_head(repo, number).await,
+            CodeHost::Fake(fake) => fake.pull_head(repo, number),
+        }
+    }
+
     pub async fn close_issue(&self, repo: &Repo, number: u64) -> anyhow::Result<()> {
         match self {
             CodeHost::GitHub(github) => github.close_issue(repo, number).await,

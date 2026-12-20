@@ -49,6 +49,7 @@ pub struct CiResult {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Merged {
     pub repo: Repo,
+    pub number: u64,
     pub branch: String,
 }
 

@@ -272,14 +272,20 @@ pub async fn receive(
             .into_iter()
             .find(|task| task.thread_id.starts_with(&prefix));
         if let Some(task) = task {
-            Task::filter_by_id(task.id)
+            let on_their_pull = task.thread_id == format!("{prefix}{}", merged.number);
+            let update = Task::filter_by_id(task.id)
                 .update()
-                .state(TaskState::Queued)
-                .stage(agents::PLANNER)
-                .updated_at(Timestamp::now())
-                .exec(&mut tx)
-                .await?;
-            kick = Some(task.id);
+                .updated_at(Timestamp::now());
+            if on_their_pull {
+                update.state(TaskState::Done).exec(&mut tx).await?;
+            } else {
+                update
+                    .state(TaskState::Queued)
+                    .stage(agents::PLANNER)
+                    .exec(&mut tx)
+                    .await?;
+                kick = Some(task.id);
+            }
         }
     }
     tx.commit().await?;

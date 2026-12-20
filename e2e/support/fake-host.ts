@@ -48,3 +48,18 @@ export async function merge(service: Service, number: number, owner = "acme", na
 export async function closedIssues(service: Service): Promise<string[]> {
   return (await fetch(`${service.url}/_fake/closed`)).json();
 }
+
+export async function humanPull(service: Service, head: string, title: string, files: Record<string, string>) {
+  const response = await fetch(`${service.url}/_fake/pulls`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ owner: "acme", name: "app", head, title, files }),
+  });
+  if (!response.ok) throw new Error(`seeding a pull request failed: ${response.status} ${await response.text()}`);
+  return (await response.json()) as number;
+}
+
+export function sha(service: Service, revision: string, owner = "acme", name = "app") {
+  const remote = join(service.data, "fake-remotes", owner, `${name}.git`);
+  return execFileSync("git", ["-C", remote, "rev-parse", revision], { encoding: "utf8" }).trim();
+}

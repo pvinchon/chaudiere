@@ -64,7 +64,7 @@ export async function pulls(repo: string): Promise<{ number: number; head: { ref
   return (await call("GET", `/repos/${org()}/${repo}/pulls?state=all`)).json();
 }
 
-export async function pullCommits(repo: string, number: number): Promise<{ commit: { message: string } }[]> {
+export async function pullCommits(repo: string, number: number): Promise<{ sha: string; commit: { message: string } }[]> {
   return (await call("GET", `/repos/${org()}/${repo}/pulls/${number}/commits`)).json();
 }
 
@@ -75,4 +75,19 @@ export async function mergePull(repo: string, number: number) {
 
 export async function issueState(repo: string, number: number): Promise<string> {
   return (await (await call("GET", `/repos/${org()}/${repo}/issues/${number}`)).json()).state;
+}
+
+export async function branchWithFile(repo: string, branch: string, path: string, content: string) {
+  const main = await (await call("GET", `/repos/${org()}/${repo}/git/ref/heads/main`)).json();
+  await call("POST", `/repos/${org()}/${repo}/git/refs`, { ref: `refs/heads/${branch}`, sha: main.object.sha });
+  const put = await call("PUT", `/repos/${org()}/${repo}/contents/${path}`, {
+    message: "Human work",
+    content: Buffer.from(content).toString("base64"),
+    branch,
+  });
+  return (await put.json()).commit.sha as string;
+}
+
+export async function openPull(repo: string, head: string, title: string, body = ""): Promise<{ number: number; html_url: string }> {
+  return (await call("POST", `/repos/${org()}/${repo}/pulls`, { head, base: "main", title, body })).json();
 }

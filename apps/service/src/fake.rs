@@ -36,6 +36,28 @@ async fn pulls(cx: &Cx) -> Result<Json<Vec<FakePull>>> {
 }
 
 #[derive(Deserialize)]
+struct SeedPull {
+    owner: String,
+    name: String,
+    head: String,
+    title: String,
+    files: std::collections::BTreeMap<String, String>,
+}
+
+#[route(POST "/_fake/pulls")]
+async fn seed_pull(cx: &Cx, Json(seed): Json<SeedPull>) -> Result<Json<u64>> {
+    let repo = Repo {
+        owner: seed.owner,
+        name: seed.name,
+    };
+    let files: Vec<(String, String)> = seed.files.into_iter().collect();
+    let pull = fake(cx)?
+        .seed_pull(&repo, &seed.head, &seed.title, &files)
+        .map_err(topcoat::Error::from_anyhow)?;
+    Ok(Json(pull.number))
+}
+
+#[derive(Deserialize)]
 struct Merge {
     owner: String,
     name: String,

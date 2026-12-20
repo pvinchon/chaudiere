@@ -166,6 +166,7 @@ struct Head {
 
 #[derive(Deserialize)]
 struct MergedPull {
+    number: u64,
     merged: Option<bool>,
     head: Option<Head>,
 }
@@ -193,6 +194,7 @@ pub fn parse_merge(event: &str, body: &[u8]) -> anyhow::Result<Option<Merged>> {
             owner: payload.repository.owner.login,
             name: payload.repository.name,
         },
+        number: payload.pull_request.number,
         branch: head.branch,
     }))
 }
@@ -281,7 +283,7 @@ mod tests {
     fn a_merged_pull_request_names_its_branch() {
         let body = |action: &str, merged: bool| {
             format!(
-                r#"{{"action": "{action}", "pull_request": {{"merged": {merged}, "head": {{"ref": "chaudiere/7"}}}}, {REPOSITORY}}}"#
+                r#"{{"action": "{action}", "pull_request": {{"number": 7, "merged": {merged}, "head": {{"ref": "chaudiere/7"}}}}, {REPOSITORY}}}"#
             )
         };
         let merged = parse_merge("pull_request", body("closed", true).as_bytes()).unwrap();

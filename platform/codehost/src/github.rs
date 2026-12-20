@@ -1,3 +1,4 @@
+use anyhow::Context;
 use std::sync::Arc;
 
 use jsonwebtoken::EncodingKey;
@@ -185,6 +186,20 @@ impl GitHub {
             number: opened.number,
             url: opened.html_url,
         })
+    }
+
+    pub async fn pull_head(&self, repo: &Repo, number: u64) -> anyhow::Result<String> {
+        let client = self.installation_for(repo).await?;
+        let pull: serde_json::Value = client
+            .get(
+                format!("/repos/{}/{}/pulls/{number}", repo.owner, repo.name),
+                None::<&()>,
+            )
+            .await?;
+        pull["head"]["ref"]
+            .as_str()
+            .map(str::to_owned)
+            .context("the pull request has no head branch")
     }
 
     pub async fn close_issue(&self, repo: &Repo, number: u64) -> anyhow::Result<()> {

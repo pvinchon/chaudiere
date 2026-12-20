@@ -104,10 +104,10 @@ impl Agents {
         }
         let local = format!("refs/heads/{branch}");
         let remote = format!("refs/remotes/origin/{branch}");
-        let start = if self.verify(&work, &local).await {
-            branch.clone()
-        } else if self.verify(&work, &remote).await {
+        let start = if self.verify(&work, &remote).await {
             format!("origin/{branch}")
+        } else if self.verify(&work, &local).await {
+            branch.clone()
         } else {
             format!("origin/{base}")
         };
