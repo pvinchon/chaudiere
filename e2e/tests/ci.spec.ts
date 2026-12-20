@@ -1,7 +1,7 @@
 import { expect, test } from "../support/fixtures.ts";
-import { commits, failCi } from "../support/fake-host.ts";
+import { commits, failCi, sha } from "../support/fake-host.ts";
 import { checkSuite, issueComment, issueOpened } from "../support/github-payloads.ts";
-import { botComments, send, issues, waitForState } from "../support/threads.ts";
+import { botComments, script, send, issues, waitForState } from "../support/threads.ts";
 
 const fixes = (service: Parameters<typeof commits>[0]) =>
   commits(service, "main..chaudiere/1").filter((message) => message === "Fix CI for #1").length;
@@ -44,4 +44,28 @@ test("CI that never passes is escalated to the user after the retry cap", async 
   await send(service, issueComment(1, "Add the feature", 60, "The build needs the new flag; try that."));
   await expect.poll(() => fixes(service)).toBe(4);
   await waitForState(page, service, 1, "waiting_on_user", "merge");
+});
+
+test("CI that fails while the implementation is still being reviewed is fixed once the review approves", async ({
+  page,
+  service,
+}) => {
+  const slow = script({ slow: { implementation_reviewer: { port: service.port, ms: 3_000 } } });
+  await send(service, issueOpened(1, "Add the feature", `@chaudiere-bot add the feature file${slow}`));
+  await waitForState(page, service, 1, "running", "implementation_reviewer");
+
+  await failCi(service, "chaudiere/1", "error: src/ci-ok.txt is missing");
+  await send(service, checkSuite("chaudiere/1", "failure", sha(service, "chaudiere/1")));
+  await expect.poll(() => fixes(service), { timeout: 15_000 }).toBe(1);
+  await waitForState(page, service, 1, "waiting_on_user", "merge");
+});
+
+test("a CI failure on an older commit does not run the fixer once the branch has moved on", async ({ page, service }) => {
+  const slow = script({ slow: { implementation_reviewer: { port: service.port, ms: 3_000 } } });
+  await send(service, issueOpened(1, "Add the feature", `@chaudiere-bot add the feature file${slow}`));
+  await waitForState(page, service, 1, "running", "implementation_reviewer");
+
+  await send(service, checkSuite("chaudiere/1", "failure", sha(service, "chaudiere/1~1")));
+  await waitForState(page, service, 1, "waiting_on_user", "merge");
+  expect(fixes(service)).toBe(0);
 });

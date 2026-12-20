@@ -167,6 +167,14 @@ pub async fn receive_ci(db: &Db, delivery_id: &str, ci: CiResult) -> toasty::Res
     if thread.is_none() {
         queue_rebases(&mut tx, &prefix, None).await?;
     }
+    if let Some(thread) = &thread {
+        Thread::filter_by_id(thread.id)
+            .update()
+            .ci_sha(Some(ci.sha.clone()))
+            .ci_passed(Some(ci.passed))
+            .exec(&mut tx)
+            .await?;
+    }
     if let Some(thread) = thread.filter(|thread| {
         thread.state == ThreadState::WaitingOnUser && thread.stage == agents::MERGE
     }) {

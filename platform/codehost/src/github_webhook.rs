@@ -124,6 +124,8 @@ fn comment(comment: Comment, prefix: &str) -> CommentSnapshot {
 #[derive(Deserialize)]
 struct CheckSuite {
     head_branch: Option<String>,
+    #[serde(default)]
+    head_sha: String,
     conclusion: Option<String>,
 }
 
@@ -154,6 +156,7 @@ pub fn parse_ci(event: &str, body: &[u8]) -> anyhow::Result<Option<CiResult>> {
             name: payload.repository.name,
         },
         branch,
+        sha: payload.check_suite.head_sha,
         passed: matches!(conclusion.as_str(), "success" | "neutral" | "skipped"),
     }))
 }
@@ -256,7 +259,7 @@ mod tests {
 
     fn suite(action: &str, conclusion: &str) -> String {
         format!(
-            r#"{{"action": "{action}", "check_suite": {{"head_branch": "chaudiere/7", "conclusion": {conclusion}}}, {REPOSITORY}}}"#
+            r#"{{"action": "{action}", "check_suite": {{"head_branch": "chaudiere/7", "head_sha": "abc123", "conclusion": {conclusion}}}, {REPOSITORY}}}"#
         )
     }
 
@@ -272,6 +275,7 @@ mod tests {
                     name: "app".into()
                 },
                 branch: "chaudiere/7".into(),
+                sha: "abc123".into(),
                 passed: false
             })
         );

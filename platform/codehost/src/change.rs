@@ -43,6 +43,7 @@ pub struct Post {
 pub struct CiResult {
     pub repo: Repo,
     pub branch: String,
+    pub sha: String,
     pub passed: bool,
 }
 

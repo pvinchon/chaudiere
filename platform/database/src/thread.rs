@@ -32,6 +32,10 @@ pub struct Thread {
 
     pub part: i64,
 
+    pub ci_sha: Option<String>,
+
+    pub ci_passed: Option<bool>,
+
     #[index]
     pub lease_owner: Option<String>,
 

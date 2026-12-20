@@ -142,6 +142,22 @@ impl Agents {
         })
     }
 
+    async fn ready_to_merge(
+        &self,
+        thread: i64,
+        work: &Path,
+    ) -> anyhow::Result<(ThreadState, &'static str)> {
+        let head = self.git(work, &["rev-parse", "HEAD"]).await?;
+        let mut db = self.db.clone();
+        let thread = Thread::get_by_id(&mut db, thread).await?;
+        let failed = thread.ci_passed == Some(false) && thread.ci_sha.as_deref() == Some(&head);
+        Ok(if failed {
+            (ThreadState::Queued, CI_FIXER)
+        } else {
+            (ThreadState::WaitingOnUser, MERGE)
+        })
+    }
+
     async fn verify(&self, work: &Path, reference: &str) -> bool {
         self.git(work, &["rev-parse", "-q", "--verify", reference])
             .await
@@ -258,9 +274,10 @@ impl Agents {
             .feedback(None)
             .updated_at(Timestamp::now());
         if agent == CI_FIXER {
+            let (state, stage) = self.ready_to_merge(thread.id, work).await?;
             update
-                .state(ThreadState::WaitingOnUser)
-                .stage(MERGE)
+                .state(state)
+                .stage(stage)
                 .attempts(thread.attempts + 1)
                 .exec(&mut db)
                 .await?;
@@ -317,7 +334,7 @@ impl Agents {
         let (state, stage) = if agent == TEST_REVIEWER {
             (ThreadState::Queued, IMPLEMENTER)
         } else {
-            (ThreadState::WaitingOnUser, MERGE)
+            self.ready_to_merge(context.thread.id, work).await?
         };
         let mut db = self.db.clone();
         Thread::filter_by_id(context.thread.id)
@@ -410,9 +427,8 @@ impl Agents {
             .await
             .is_ok();
         if clean {
-            return self
-                .set(thread.id, ThreadState::WaitingOnUser, Some(MERGE))
-                .await;
+            let (state, stage) = self.ready_to_merge(thread.id, work).await?;
+            return self.set(thread.id, state, Some(stage)).await;
         }
         let own = context.issue.kind == IssueKind::Issue;
         let command = if own {
@@ -460,8 +476,8 @@ impl Agents {
             &format!("**{how} on {}**: {}", checkout.base, built.summary),
         )
         .await?;
-        self.set(thread.id, ThreadState::WaitingOnUser, Some(MERGE))
-            .await
+        let (state, stage) = self.ready_to_merge(thread.id, work).await?;
+        self.set(thread.id, state, Some(stage)).await
     }
 
     async fn escalate(

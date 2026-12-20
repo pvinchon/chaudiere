@@ -94,12 +94,12 @@ export const issueClosed = (number: number, title: string) => ({
   payload: { action: "closed", issue: issue(number, title, { state: "closed" }), repository },
 });
 
-export function checkSuite(branch: string, conclusion: "success" | "failure") {
+export function checkSuite(branch: string, conclusion: "success" | "failure", sha = "") {
   return {
     event: "check_suite",
     payload: {
       action: "completed",
-      check_suite: { head_branch: branch, conclusion },
+      check_suite: { head_branch: branch, head_sha: sha, conclusion },
       repository,
     },
   };
