@@ -5,6 +5,7 @@ mod issue;
 mod labels;
 mod session;
 mod state_change;
+mod status;
 mod step;
 mod thread;
 
@@ -15,6 +16,7 @@ pub use issue::{Issue, IssueKind};
 pub use labels::Labels;
 pub use session::Session;
 pub use state_change::StateChange;
+pub use status::Status;
 pub use step::Step;
 pub use thread::{Thread, ThreadState};
 pub use toasty::Db;

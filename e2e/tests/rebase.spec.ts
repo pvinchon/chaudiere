@@ -1,7 +1,7 @@
 import { expect, test } from "../support/fixtures.ts";
 import { commits, humanPull, isAncestor, merge, pulls, push, sha } from "../support/fake-host.ts";
 import { checkSuite, issueComment, issueOpened, pullRequestMerged, pullRequestOpened } from "../support/github-payloads.ts";
-import { botComments, send, waitForState } from "../support/threads.ts";
+import { botComments, send, waitForState, summaries } from "../support/threads.ts";
 
 test("when main moves ahead with a conflict, the bot rebases its own PR and it merges cleanly again", async ({
   page,
@@ -17,7 +17,7 @@ test("when main moves ahead with a conflict, the bot rebases its own PR and it m
   await waitForState(page, service, 1, "waiting_on_user", "merge");
 
   expect(commits(service, "main..chaudiere/1")).toEqual(["Implement #1", "Add tests for #1"]);
-  await expect(botComments(page, pull.number).last()).toContainText("**Rebased on main**");
+  expect((await summaries(page, 1)).at(-1)).toContain("**Rebased on main**");
 });
 
 test("on a human's PR the bot was asked to help with, it merges main in without rewriting their commits", async ({
@@ -37,7 +37,7 @@ test("on a human's PR the bot was asked to help with, it merges main in without 
 
   expect(isAncestor(service, before, "their-feature")).toBe(true);
   expect(commits(service, "main..their-feature")[0]).toBe("Merge remote-tracking branch 'origin/main' into their-feature");
-  await expect(botComments(page, number).last()).toContainText("**Merged on main**");
+  expect((await summaries(page, number)).at(-1)).toContain("**Merged on main**");
 });
 
 test("a human's PR the bot was never asked about is left alone when main moves", async ({ page, service }) => {

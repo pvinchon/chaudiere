@@ -49,6 +49,13 @@ impl CodeHost {
         }
     }
 
+    pub async fn edit_comment(&self, repo: &Repo, id: &str, body: &str) -> anyhow::Result<()> {
+        match self {
+            CodeHost::GitHub(github) => github.edit_comment(repo, id, body).await,
+            CodeHost::Fake(fake) => fake.edit_comment(id, body),
+        }
+    }
+
     pub async fn comment(&self, repo: &Repo, number: u64, body: &str) -> anyhow::Result<Posted> {
         match self {
             CodeHost::GitHub(github) => github.comment(repo, number, body).await,

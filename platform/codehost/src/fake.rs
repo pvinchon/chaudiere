@@ -221,6 +221,16 @@ impl Fake {
         self.reactions.lock().unwrap().push(on);
     }
 
+    pub fn edit_comment(&self, id: &str, body: &str) -> anyhow::Result<()> {
+        let index: usize = id.trim_start_matches("fake:").parse()?;
+        let mut comments = self.comments.lock().unwrap();
+        let comment = comments
+            .get_mut(index - 1)
+            .ok_or_else(|| anyhow::anyhow!("no comment {id}"))?;
+        *comment = body.to_owned();
+        Ok(())
+    }
+
     pub fn relabel(&self, repo: &Repo, number: u64, remove: &[String], add: Option<(&str, &str)>) {
         let on = format!("{}#{number}", repo.full_name());
         let mut labels = self.labels.lock().unwrap();

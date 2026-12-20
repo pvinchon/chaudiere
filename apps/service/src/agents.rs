@@ -14,6 +14,7 @@ use tokio::sync::{Mutex, Notify};
 
 mod build;
 mod labels;
+mod status;
 
 pub const SCREENER: &str = "screener";
 pub const INTERVIEWER: &str = "interviewer";
@@ -304,6 +305,9 @@ impl Agents {
         }
         if let Err(error) = self.relabel().await {
             eprintln!("labels: {error:#}");
+        }
+        if let Err(error) = self.restatus().await {
+            eprintln!("status comments: {error:#}");
         }
         Ok(())
     }

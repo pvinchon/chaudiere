@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { addLabel, comments, createRepo, deleteRepo, labels, openIssue, reactions } from "./github.ts";
+import { addLabel, botReplies, createRepo, deleteRepo, labels, openIssue, reactions, statuses } from "./github.ts";
 import { repoName } from "./run.ts";
 import { liveService } from "./tunnel.ts";
 
@@ -19,8 +19,6 @@ async function settledThread(page: Page, url: string, repo: string, number: numb
   return thread;
 }
 
-const botReplies = async (repo: string, number: number) =>
-  (await comments(repo, number)).filter((c) => c.user.login === `${bot}[bot]`);
 
 test("mentioning the bot on GitHub gets the interviewer's reply from Claude, on the subscription, and one state label that is put back when changed by hand", async ({ page }) => {
   test.setTimeout(8 * 60_000);
@@ -47,6 +45,9 @@ test("mentioning the bot on GitHub gets the interviewer's reply from Claude, on 
     await expect.poll(state, { timeout: 60_000, intervals: [3_000] }).toEqual([settledLabel]);
     const [reply] = await botReplies(repo, issue.number);
     expect(reply.body.length).toBeGreaterThan(20);
+    await expect
+      .poll(async () => (await statuses(repo, issue.number)).length, { timeout: 60_000, intervals: [3_000] })
+      .toBe(1);
     await page.goto(`${service.url}/issues`);
     const thread = page.locator(`[data-issue="${org}/${repo}#${issue.number}"]`).locator("[data-thread]");
     expect(await thread.getAttribute("data-state"), `${await thread.getAttribute("title")}`).not.toBe("crashed");

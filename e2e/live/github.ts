@@ -73,6 +73,17 @@ export async function checkConclusions(repo: string, ref: string): Promise<(stri
   return check_runs.map((run: { conclusion: string | null }) => run.conclusion);
 }
 
+const botLogin = () => `${env("GITHUB_APP_SLUG")}[bot]`;
+const statusStart = () => `**${env("GITHUB_APP_SLUG").replace(/-bot$/, "")}: `;
+
+export async function botReplies(repo: string, number: number) {
+  return (await comments(repo, number)).filter((c) => c.user.login === botLogin() && !c.body.startsWith(statusStart()));
+}
+
+export async function statuses(repo: string, number: number) {
+  return (await comments(repo, number)).filter((c) => c.user.login === botLogin() && c.body.startsWith(statusStart()));
+}
+
 export async function reactions(repo: string, number: number): Promise<{ content: string; user: { login: string } }[]> {
   return (await call("GET", `/repos/${org()}/${repo}/issues/${number}/reactions`)).json();
 }

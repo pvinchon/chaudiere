@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { putFiles } from "./app.ts";
-import { checkConclusions, commentOn, comments, createRepo, deleteRepo, openIssue, pullCommits, pulls } from "./github.ts";
+import { checkConclusions, commentOn, createRepo, deleteRepo, openIssue, pullCommits, pulls, statuses } from "./github.ts";
 import { repoName } from "./run.ts";
 import { settled } from "./threads.ts";
 import { liveService } from "./tunnel.ts";
@@ -51,8 +51,10 @@ test("CI failing on the bot's PR is fixed from the GitHub Actions logs until it 
       expect(messages).toContain(`Fix CI for #${issue.number}`);
     }).toPass({ timeout: 15 * 60_000, intervals: [15_000] });
     await settled(page, service.url, id, (state, stage) => state === "waiting_on_user" && stage === "merge");
-    const progress = (await comments(repo, pull.number)).filter((c) => c.user.login === `${bot}[bot]`);
-    expect(progress.at(-1)?.body).toMatch(/^\*\*CI fix\*\*/);
+    await expect(async () => {
+      const [status] = await statuses(repo, pull.number);
+      expect(status.body).toContain("Latest: **CI fix**");
+    }).toPass({ timeout: 60_000, intervals: [3_000] });
 
     await expect(async () => {
       const conclusions = await checkConclusions(repo, pull.head.ref);

@@ -1,7 +1,7 @@
 import { expect, test } from "../support/fixtures.ts";
 import { commits, files } from "../support/fake-host.ts";
 import { issueComment, issueOpened } from "../support/github-payloads.ts";
-import { botComments, script, send, issue, waitForState } from "../support/threads.ts";
+import { botComments, script, send, issue, waitForState, statusComments, summaries } from "../support/threads.ts";
 
 test("each build step is reviewed, and progress shows every verdict", async ({ page, service }) => {
   await send(service, issueOpened(1, "Add the feature", "@chaudiere-bot add the feature file"));
@@ -14,10 +14,10 @@ test("each build step is reviewed, and progress shows every verdict", async ({ p
     "implementer",
     "implementation_reviewer",
   ]);
-  await expect(botComments(page, 1000)).toContainText([
-    "**Tests**",
+  expect(await summaries(page, 1)).toEqual([
+    expect.stringContaining("**Tests**"),
     "**Test review**: approved. The tests cover the goal.",
-    "**Implementation**",
+    expect.stringContaining("**Implementation**"),
     "**Implementation review**: approved. The change meets the goal.",
   ]);
 });
@@ -32,11 +32,14 @@ test("a rejected implementation is retried with the reviewer's reasons", async (
   });
   await send(service, issueOpened(1, "Add the feature", `@chaudiere-bot add the feature file${steps}`));
   await waitForState(page, service, 1, "waiting_on_user", "merge");
-  await expect(botComments(page, 1000)).toContainText([
+  expect((await summaries(page, 1)).slice(3)).toEqual([
     "**Implementation review**: changes requested. Handle the empty case.",
     "**Implementation**: Handled the empty case.",
     "**Implementation review**: approved. Fixed.",
   ]);
+  await expect(statusComments(page, 1000)).toHaveCount(1);
+  await expect(botComments(page, 1000)).toHaveCount(0);
+  await expect(botComments(page, 1)).toHaveCount(1);
   expect(commits(service, "main..chaudiere/1")).toEqual(["Implement #1", "Implement #1", "Add tests for #1"]);
 });
 
@@ -46,10 +49,12 @@ test("an implementer that changes the tests is refused and sent back", async ({ 
   });
   await send(service, issueOpened(1, "Add the feature", `@chaudiere-bot add the feature file${steps}`));
   await waitForState(page, service, 1, "waiting_on_user", "merge");
-  await expect(botComments(page, 1000)).toContainText([
-    "**Tests**",
+  expect(await summaries(page, 1)).toEqual([
+    expect.stringContaining("**Tests**"),
+    expect.stringContaining("**Test review**"),
     "**Implementation refused**: the implementer changed tests/feature.test.sh, which only the tester may change.",
-    "**Implementation**",
+    expect.stringContaining("**Implementation**"),
+    expect.stringContaining("**Implementation review**"),
   ]);
   expect(commits(service, "main..chaudiere/1")).toEqual(["Implement #1", "Add tests for #1"]);
   expect(files(service, "chaudiere/1")).toContain("src/feature.txt");

@@ -1,4 +1,6 @@
-use database::{Comment, Delivery, Issue, IssueKind, StateChange, Step, Thread, ThreadState};
+use database::{
+    Comment, Delivery, Issue, IssueKind, StateChange, Status, Step, Thread, ThreadState,
+};
 use serde::Deserialize;
 use topcoat::{
     Result,
@@ -53,6 +55,12 @@ async fn issues(cx: &Cx) -> Result<impl View> {
     all.sort_by_key(|issue| std::cmp::Reverse(issue.updated_at));
     let mut comments = Comment::all().exec(&mut db).await?;
     comments.sort_by_key(|comment| comment.created_at);
+    let statuses: std::collections::HashSet<String> = Status::all()
+        .exec(&mut db)
+        .await?
+        .into_iter()
+        .map(|status| status.comment_id)
+        .collect();
     let threads = Thread::all().exec(&mut db).await?;
     let visible: std::collections::HashSet<String> = all
         .iter()
@@ -185,6 +193,7 @@ async fn issues(cx: &Cx) -> Result<impl View> {
                                     <li
                                         data-step=(&step.agent)
                                         title=(step.outcome.as_deref().unwrap_or("running"))
+                                        data-summary=(step.summary.as_deref().unwrap_or(""))
                                     >
                                         (&step.agent)
                                     </li>
@@ -220,7 +229,10 @@ async fn issues(cx: &Cx) -> Result<impl View> {
                             for comment in comments
                                 .iter()
                                 .filter(|comment| comment.issue_id == issue.id) {
-                                <li data-comment=(&comment.id)>
+                                <li
+                                    data-comment=(&comment.id)
+                                    data-status=(statuses.contains(&comment.id).to_string())
+                                >
                                     <span class="font-medium">(&comment.author)</span>
                                     ": "
                                     (&comment.body)

@@ -1,7 +1,7 @@
 import { expect, test } from "../support/fixtures.ts";
 import { commits, humanPull, pulls, sha } from "../support/fake-host.ts";
 import { checkSuite, issueComment, pullRequestOpened } from "../support/github-payloads.ts";
-import { botComments, script, send, thread, issues, waitForState } from "../support/threads.ts";
+import { botComments, script, send, thread, issues, waitForState, summaries } from "../support/threads.ts";
 
 test("asked on someone else's PR without an ask, the bot asks what to do, then adds commits on top of theirs", async ({
   page,
@@ -27,7 +27,12 @@ test("asked on someone else's PR without an ask, the bot asks what to do, then a
   expect(commits(service, "main..their-feature")).toEqual(["Implement #1000", "Add tests for #1000", "Human work"]);
   expect(sha(service, "their-feature~2")).toBe(theirs);
   expect(await pulls(service)).toHaveLength(1);
-  await expect(botComments(page, number)).toContainText(["**Tests**", "**Implementation review**"]);
+  expect(await summaries(page, number)).toEqual([
+    expect.stringContaining("**Tests**"),
+    expect.stringContaining("**Test review**"),
+    expect.stringContaining("**Implementation**"),
+    expect.stringContaining("**Implementation review**"),
+  ]);
 });
 
 test("a failing CI run on someone else's PR the bot was never asked about is left alone", async ({ page, service }) => {

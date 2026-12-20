@@ -13,6 +13,8 @@ pub struct Step {
 
     pub outcome: Option<String>,
 
+    pub summary: Option<String>,
+
     pub started_at: Timestamp,
 
     pub finished_at: Option<Timestamp>,

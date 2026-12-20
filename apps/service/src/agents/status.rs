@@ -1,0 +1,146 @@
+use std::collections::HashMap;
+
+use database::{Comment, Issue, Status, Thread, ThreadState};
+use jiff::Timestamp;
+
+use super::{
+    Agents,
+    labels::{place, state_label},
+};
+
+fn waiting_on(label: &str) -> Option<&'static str> {
+    Some(match label {
+        "queued" => "a free worker",
+        "working" => "nothing, the agent is working",
+        "needs interview" => "your answer to the question above",
+        "needs review" => "your review: merge the PR when it is ready",
+        "stuck" => "a reply or a mention here, to try again",
+        "needs admin" => "an admin: only an admin can move this on, from the dashboard",
+        _ => return None,
+    })
+}
+
+fn body(prefix: &str, thread: &Thread, now: Timestamp) -> String {
+    let label = state_label(thread, now);
+    let mut body = format!("**{prefix}{}**\n", label.unwrap_or(thread.state.name()));
+    if thread.state != ThreadState::Done {
+        body.push_str(&format!("\n- Step: {}", thread.stage));
+    }
+    if let Some(waiting) = label.and_then(waiting_on) {
+        body.push_str(&format!("\n- Waiting on: {waiting}"));
+    }
+    if let Some(error) = &thread.error
+        && matches!(
+            thread.state,
+            ThreadState::Cancelled | ThreadState::Crashed | ThreadState::Blocked
+        )
+    {
+        body.push_str(&format!("\n- Why: {}", error.lines().next().unwrap_or("")));
+    }
+    if let (Some(pull), Some(number)) = (thread.pull, thread.issue_id.rsplit_once('#'))
+        && number.1 != pull.to_string()
+    {
+        body.push_str(&format!("\n- Pull request: #{pull}"));
+    }
+    if let Some(summary) = &thread.summary {
+        body.push_str(&format!("\n- Latest: {summary}"));
+    }
+    body
+}
+
+impl Agents {
+    pub(super) async fn restatus(&self) -> anyhow::Result<()> {
+        let mut db = self.db.clone();
+        let prefix = self.label_prefix();
+        let now = Timestamp::now();
+        let mut wanted: HashMap<String, (String, Timestamp)> = HashMap::new();
+        for thread in Thread::all().exec(&mut db).await? {
+            let heartbeat = match (thread.state, thread.lease_until) {
+                (ThreadState::Running, Some(until)) => until - self.pool.lease,
+                _ => thread.updated_at,
+            };
+            let status = (body(&prefix, &thread, now), heartbeat);
+            if let (Some(pull), Some((repo, _))) = (thread.pull, thread.issue_id.rsplit_once('#')) {
+                wanted.insert(format!("{repo}#{pull}"), status.clone());
+            }
+            wanted.insert(thread.issue_id, status);
+        }
+        let stored: HashMap<String, Status> = Status::all()
+            .exec(&mut db)
+            .await?
+            .into_iter()
+            .map(|status| (status.issue_id.clone(), status))
+            .collect();
+        let earlier: Vec<String> = stored
+            .keys()
+            .filter(|id| !wanted.contains_key(*id))
+            .cloned()
+            .collect();
+        for id in earlier {
+            let closed = Issue::filter_by_id(id.clone())
+                .first()
+                .exec(&mut db)
+                .await?
+                .is_some_and(|issue| !issue.open);
+            if closed {
+                let merged = format!("**{prefix}done**\n\n- This part is merged.");
+                wanted.insert(id, (merged, now));
+            }
+        }
+        for (id, (body, heartbeat)) in wanted {
+            let previous = stored.get(&id);
+            if previous.is_some_and(|status| status.body == body) {
+                continue;
+            }
+            let Some((repo, number)) = place(&id) else {
+                continue;
+            };
+            let shown = format!(
+                "{body}\n- Last heartbeat: {}",
+                heartbeat.strftime("%Y-%m-%d %H:%M:%S UTC")
+            );
+            let comment_id = match previous {
+                Some(status) => {
+                    if let Err(error) = self
+                        .code_host
+                        .edit_comment(&repo, &status.comment_id, &shown)
+                        .await
+                    {
+                        eprintln!("could not edit the status of {id}: {error:#}");
+                        continue;
+                    }
+                    status.comment_id.clone()
+                }
+                None => match self.code_host.comment(&repo, number, &shown).await {
+                    Ok(posted) => {
+                        Comment::upsert_by_id(posted.id.clone())
+                            .issue_id(id.clone())
+                            .author(self.bot_login())
+                            .body(shown.clone())
+                            .url(posted.url)
+                            .screened(true)
+                            .created_at(now)
+                            .exec(&mut db)
+                            .await?;
+                        posted.id
+                    }
+                    Err(error) => {
+                        eprintln!("could not post the status of {id}: {error:#}");
+                        continue;
+                    }
+                },
+            };
+            Comment::filter_by_id(comment_id.clone())
+                .update()
+                .body(shown)
+                .exec(&mut db)
+                .await?;
+            Status::upsert_by_issue_id(id)
+                .comment_id(comment_id)
+                .body(body)
+                .exec(&mut db)
+                .await?;
+        }
+        Ok(())
+    }
+}

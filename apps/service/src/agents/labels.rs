@@ -6,7 +6,7 @@ use jiff::Timestamp;
 
 use super::{Agents, INTERVIEWER, MERGE};
 
-fn state_label(thread: &Thread, now: Timestamp) -> Option<&'static str> {
+pub(super) fn state_label(thread: &Thread, now: Timestamp) -> Option<&'static str> {
     Some(match thread.state {
         ThreadState::Queued => "queued",
         ThreadState::Running if thread.lease_until.is_none_or(|until| until < now) => "queued",
@@ -33,7 +33,7 @@ fn color(label: &str) -> &'static str {
     }
 }
 
-fn place(id: &str) -> Option<(Repo, u64)> {
+pub(super) fn place(id: &str) -> Option<(Repo, u64)> {
     let (repo, number) = id.rsplit_once('#')?;
     let (owner, name) = repo.split_once('/')?;
     Some((

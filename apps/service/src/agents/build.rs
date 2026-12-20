@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use database::{Issue, IssueKind, Thread, ThreadState};
+use database::{Issue, IssueKind, Step, Thread, ThreadState};
 use jiff::Timestamp;
 use serde::Deserialize;
 
@@ -514,8 +514,8 @@ impl Agents {
     ) -> anyhow::Result<()> {
         let mut db = self.db.clone();
         let thread = Thread::get_by_id(&mut db, context.thread.id).await?;
-        let pull = match thread.pull {
-            Some(pull) => pull,
+        match thread.pull {
+            Some(_) => {}
             None => {
                 self.git(&checkout.work, &["push", "-q", "origin", &checkout.branch])
                     .await?;
@@ -561,17 +561,26 @@ impl Agents {
                     .pull(Some(opened.number as i64))
                     .exec(&mut db)
                     .await?;
-                self.reply(
-                    context.issue,
-                    &format!("I opened {} to work on this.", opened.url),
-                )
-                .await?;
-                opened.number as i64
             }
-        };
-        let pull_issue =
-            Issue::get_by_id(&mut db, &format!("{}#{pull}", context.issue.repo)).await?;
-        self.reply(&pull_issue, line).await
+        }
+        Thread::filter_by_id(thread.id)
+            .update()
+            .summary(Some(line.to_owned()))
+            .exec(&mut db)
+            .await?;
+        if let Some(step) = Step::filter_by_thread_id(thread.id)
+            .exec(&mut db)
+            .await?
+            .into_iter()
+            .max_by_key(|step| step.id)
+        {
+            Step::filter_by_id(step.id)
+                .update()
+                .summary(Some(line.to_owned()))
+                .exec(&mut db)
+                .await?;
+        }
+        Ok(())
     }
 
     async fn blocked(

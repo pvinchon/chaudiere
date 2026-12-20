@@ -36,6 +36,8 @@ pub struct Thread {
 
     pub ci_passed: Option<bool>,
 
+    pub summary: Option<String>,
+
     #[index]
     pub lease_owner: Option<String>,
 

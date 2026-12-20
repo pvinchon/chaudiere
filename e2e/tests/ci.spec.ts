@@ -1,7 +1,7 @@
 import { expect, test } from "../support/fixtures.ts";
 import { commits, failCi, sha } from "../support/fake-host.ts";
 import { checkSuite, issueComment, issueOpened } from "../support/github-payloads.ts";
-import { botComments, script, send, issues, waitForState } from "../support/threads.ts";
+import { botComments, script, send, issues, waitForState, statusComments } from "../support/threads.ts";
 
 const fixes = (service: Parameters<typeof commits>[0]) =>
   commits(service, "main..chaudiere/1").filter((message) => message === "Fix CI for #1").length;
@@ -17,9 +17,11 @@ test("a CI failure on the bot's PR is fixed from the logs, and green CI leaves i
   await send(service, checkSuite("chaudiere/1", "failure"));
   await expect.poll(() => fixes(service)).toBe(1);
   await waitForState(page, service, 1, "waiting_on_user", "merge");
-  await expect(botComments(page, 1000).last()).toContainText(
-    "**CI fix**: The logs said: error: src/ci-ok.txt is missing",
+  await expect(statusComments(page, 1000)).toContainText(
+    "Latest: **CI fix**: The logs said: error: src/ci-ok.txt is missing",
   );
+  await expect(statusComments(page, 1000)).toHaveCount(1);
+  await expect(botComments(page, 1000)).toHaveCount(0);
 
   await send(service, checkSuite("chaudiere/1", "success"));
   await waitForState(page, service, 1, "waiting_on_user", "merge");

@@ -213,6 +213,22 @@ impl GitHub {
         Ok(())
     }
 
+    pub async fn edit_comment(&self, repo: &Repo, id: &str, body: &str) -> anyhow::Result<()> {
+        let client = self.installation_for(repo).await?;
+        let _: serde_json::Value = client
+            .patch(
+                format!(
+                    "/repos/{}/{}/issues/comments/{}",
+                    repo.owner,
+                    repo.name,
+                    id.trim_start_matches("github:")
+                ),
+                Some(&serde_json::json!({ "body": body })),
+            )
+            .await?;
+        Ok(())
+    }
+
     pub async fn relabel(
         &self,
         repo: &Repo,

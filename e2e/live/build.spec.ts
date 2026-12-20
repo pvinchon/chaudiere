@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { putFiles } from "./app.ts";
-import { commentOn, comments, createRepo, deleteRepo, issueState, mergePull, openIssue, pullCommits, pulls } from "./github.ts";
+import { botReplies, commentOn, createRepo, deleteRepo, issueState, mergePull, openIssue, pullCommits, pulls, statuses } from "./github.ts";
 import { repoName } from "./run.ts";
 import { settled } from "./threads.ts";
 import { liveService } from "./tunnel.ts";
@@ -14,7 +14,7 @@ jobs:
       - run: "true"
 `;
 
-test("Claude writes the tests and the change, reviewers approve each, the bot opens a PR with progress comments, steering on the PR adds commits to it, and merging it closes the issue", async ({ page }) => {
+test("Claude writes the tests and the change, reviewers approve each, the bot opens a PR with one status comment, steering on the PR adds commits to it, and merging it closes the issue", async ({ page }) => {
   test.setTimeout(25 * 60_000);
   const org = process.env.TEST_ORG;
   const bot = process.env.GITHUB_APP_SLUG;
@@ -47,13 +47,21 @@ test("Claude writes the tests and the change, reviewers approve each, the bot op
     const messages = (await pullCommits(repo, pull.number)).map((c) => c.commit.message);
     expect(messages[0]).toBe(`Add tests for #${issue.number}`);
     expect(messages.at(-1)).toBe(`Implement #${issue.number}`);
-    const progress = (await comments(repo, pull.number)).filter((c) => c.user.login === `${bot}[bot]`).map((c) => c.body);
-    expect(progress.some((body) => body.startsWith("**Tests**"))).toBe(true);
-    expect(progress.some((body) => body.startsWith("**Implementation**"))).toBe(true);
-    expect(progress.some((body) => body.startsWith("**Test review**: approved"))).toBe(true);
-    expect(progress.at(-1)).toMatch(/^\*\*Implementation review\*\*: approved/);
-    const onIssue = (await comments(repo, issue.number)).map((c) => c.body);
-    expect(onIssue.some((body) => body.includes(pull.html_url))).toBe(true);
+    const summaries = await page
+      .locator(`[data-issue="${id}"] [data-summary]`)
+      .evaluateAll((steps) => steps.map((step) => step.getAttribute("data-summary") ?? ""));
+    expect(summaries.some((summary) => summary.startsWith("**Tests**"))).toBe(true);
+    expect(summaries.some((summary) => summary.startsWith("**Test review**: approved"))).toBe(true);
+    expect(summaries.some((summary) => summary.startsWith("**Implementation**"))).toBe(true);
+    await expect(async () => {
+      const [onPull, ...more] = await statuses(repo, pull.number);
+      expect(more).toEqual([]);
+      expect(onPull.body).toContain("Latest: **Implementation review**: approved");
+      expect(await botReplies(repo, pull.number)).toEqual([]);
+      const onIssue = await statuses(repo, issue.number);
+      expect(onIssue).toHaveLength(1);
+      expect(onIssue[0].body).toContain(`Pull request: #${pull.number}`);
+    }).toPass({ timeout: 60_000, intervals: [3_000] });
 
     await page.goto(`${pull.html_url}/files`);
 
