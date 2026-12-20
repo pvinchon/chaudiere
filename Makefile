@@ -7,7 +7,7 @@ MIGRATE  := cargo run -q -p database -- migration
 
 export DATABASE_URL := postgresql://$(DATABASE_USER):$(DATABASE_PASSWORD)@localhost:$(DATABASE_PORT)/$(DATABASE)
 
-.PHONY: dev check fmt build e2e e2e-deps live test docker-up docker-down database database-migration
+.PHONY: dev check fmt build e2e e2e-deps live live-tunnel-stop test docker-up docker-down database database-migration
 
 dev: docker-up database
 	cd $(SERVICE) && topcoat dev
@@ -32,6 +32,10 @@ e2e: docker-up build e2e-deps
 
 live: docker-up build e2e-deps
 	cd $(E2E) && MISE_ENV=live mise exec -- npx playwright test --project=live --workers=1 $(ARGS)
+
+live-tunnel-stop:
+	pkill -f "cloudflared tunnel --no-autoupdate --url http://127.0.0.1:" || true
+	rm -f "$$(git rev-parse --git-common-dir)/chaudiere-tunnel.json"
 
 test: check e2e live
 

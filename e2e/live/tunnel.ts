@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { closeSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { freePort, root, startService } from "../support/service.ts";
 import { pointWebhookAt } from "./app.ts";
 
@@ -37,33 +37,46 @@ export async function takeLiveLock(timeoutMs = 10 * 60_000) {
   throw new Error(`another live run holds ${path}`);
 }
 
-export async function openTunnel(port: number) {
+const tunnelFile = () => resolve(dirname(lockPath()), "chaudiere-tunnel.json");
+
+async function answers(url: string) {
+  const status = await fetch(`${url}/webhooks/github`, { method: "POST" }).then((r) => r.status, () => 0);
+  return status === 401 || status === 502;
+}
+
+async function keptTunnel(): Promise<{ port: number; url: string }> {
+  try {
+    const kept = JSON.parse(readFileSync(tunnelFile(), "utf8"));
+    if (alive(kept.pid) && (await answers(kept.url))) return kept;
+    if (alive(kept.pid)) process.kill(kept.pid, "SIGTERM");
+  } catch {}
+  const port = await freePort();
+  const log = resolve(dirname(lockPath()), "chaudiere-tunnel.log");
+  const out = openSync(log, "w");
   const child = spawn("cloudflared", ["tunnel", "--no-autoupdate", "--url", `http://127.0.0.1:${port}`], {
-    stdio: ["ignore", "ignore", "pipe"],
+    detached: true,
+    stdio: ["ignore", out, out],
   });
-  const url = await new Promise<string>((resolveUrl, reject) => {
-    const timer = setTimeout(() => reject(new Error("cloudflared gave no URL")), 60_000);
-    child.stderr.on("data", (chunk: Buffer) => {
-      const match = chunk.toString().match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/);
-      if (match) {
-        clearTimeout(timer);
-        resolveUrl(match[0]);
-      }
-    });
-    child.on("exit", () => reject(new Error("cloudflared exited")));
-  });
+  child.unref();
+  closeSync(out);
   const deadline = Date.now() + 90_000;
+  let url = "";
   while (Date.now() < deadline) {
-    const status = await fetch(`${url}/webhooks/github`, { method: "POST" }).then((r) => r.status, () => 0);
-    if (status === 401 || status === 502) break;
+    const text = readFileSync(log, "utf8");
+    if (/status 429|failed to (request|provision)/i.test(text)) {
+      process.kill(child.pid!, "SIGTERM");
+      throw new Error("trycloudflare refused a new tunnel (429); wait for the limit to lift");
+    }
+    url ||= text.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/)?.[0] ?? "";
+    if (url && (await answers(url))) {
+      const kept = { pid: child.pid!, port, url };
+      writeFileSync(tunnelFile(), JSON.stringify(kept));
+      return kept;
+    }
     await new Promise((r) => setTimeout(r, 2_000));
   }
-  return {
-    url,
-    close: () => {
-      child.kill("SIGTERM");
-    },
-  };
+  process.kill(child.pid!, "SIGTERM");
+  throw new Error(`cloudflared gave no working URL; see ${log}`);
 }
 
 let shared: Promise<{ port: number; url: string }> | undefined;
@@ -71,14 +84,10 @@ let shared: Promise<{ port: number; url: string }> | undefined;
 function sharedTunnel() {
   shared ??= (async () => {
     const release = await takeLiveLock();
-    const port = await freePort();
-    const tunnel = await openTunnel(port);
-    process.on("exit", () => {
-      tunnel.close();
-      release();
-    });
+    process.on("exit", release);
+    const tunnel = await keptTunnel();
     await pointWebhookAt(`${tunnel.url}/webhooks/github`);
-    return { port, url: tunnel.url };
+    return tunnel;
   })();
   return shared;
 }
