@@ -84,3 +84,8 @@ snapshot_name = "0015_snapshot.toml"
 id = 1580323672732323759
 name = "0016_activities.sql"
 snapshot_name = "0016_snapshot.toml"
+
+[[migrations]]
+id = 5944247035216412359
+name = "0017_run_events.sql"
+snapshot_name = "0017_snapshot.toml"

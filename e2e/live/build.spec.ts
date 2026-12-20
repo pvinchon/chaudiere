@@ -53,6 +53,11 @@ test("Claude writes the tests and the change, reviewers approve each, the bot op
     expect(summaries.some((summary) => summary.startsWith("**Tests**"))).toBe(true);
     expect(summaries.some((summary) => summary.startsWith("**Test review**: approved"))).toBe(true);
     expect(summaries.some((summary) => summary.startsWith("**Implementation**"))).toBe(true);
+    await page.locator(`[data-issue="${id}"] [data-timeline]`).click();
+    await expect(page.locator('[data-event="tool"]').first()).toBeAttached();
+    const timeline = await page.content();
+    expect(timeline).not.toMatch(/ghs_[A-Za-z0-9]{20,}/);
+    expect(timeline).not.toContain(process.env.CLAUDE_CODE_OAUTH_TOKEN ?? "no subscription token");
     await expect(async () => {
       const [onPull, ...more] = await statuses(repo, pull.number);
       expect(more).toEqual([]);

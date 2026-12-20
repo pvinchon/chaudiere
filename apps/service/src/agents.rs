@@ -7,7 +7,7 @@ use std::{
 
 use anyhow::{Context, bail};
 use codehost::{CodeHost, Repo};
-use database::{Comment, Db, Instance, Issue, Session, Step, Thread, ThreadState};
+use database::{Comment, Db, Instance, Issue, RunEvent, Session, Step, Thread, ThreadState};
 use jiff::Timestamp;
 use serde::{Deserialize, de::DeserializeOwned};
 use tokio::sync::{Mutex, Notify};
@@ -681,7 +681,9 @@ impl Agents {
             .started_at(Timestamp::now())
             .exec(&mut db)
             .await?;
-        let outcome = self.run_cli(context, agent, message, session).await;
+        let outcome = self
+            .run_cli(context, step.id, agent, message, session)
+            .await;
         let (label, result) = match outcome {
             Ok(result) => ("ok".to_owned(), Ok(result)),
             Err(error) => (format!("failed: {error:#}"), Err(error)),
@@ -699,6 +701,7 @@ impl Agents {
     async fn run_cli(
         &self,
         context: &Work<'_>,
+        step: i64,
         agent: &str,
         message: &str,
         session: Option<(String, Option<Session>)>,
@@ -733,7 +736,7 @@ impl Agents {
             .env("ANTHROPIC_API_KEY", &context.thread.token)
             .env("GH_TOKEN", &repo_token)
             .args(["-p", message])
-            .args(["--output-format", "json"])
+            .args(["--output-format", "stream-json", "--verbose"])
             .args(["--model", &prompt.model])
             .args(["--append-system-prompt", &prompt.body]);
         if let Some(previous) = previous {
@@ -745,15 +748,49 @@ impl Agents {
         ) {
             command.args(["--permission-mode", "bypassPermissions"]);
         }
-        let output = command.kill_on_drop(true).output().await?;
-        if !output.status.success() {
+        let mut child = command
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()?;
+        let stdout = child.stdout.take().context("the agent has no stdout")?;
+        let mut stderr = child.stderr.take().context("the agent has no stderr")?;
+        let errors = tokio::spawn(async move {
+            let mut text = String::new();
+            let _ = tokio::io::AsyncReadExt::read_to_string(&mut stderr, &mut text).await;
+            text
+        });
+        let secrets = [repo_token.as_str(), context.thread.token.as_str()];
+        let mut lines = tokio::io::AsyncBufReadExt::lines(tokio::io::BufReader::new(stdout));
+        let mut result = None;
+        let mut db = self.db.clone();
+        while let Some(line) = lines.next_line().await? {
+            let Ok(event) = serde_json::from_str::<serde_json::Value>(&line) else {
+                continue;
+            };
+            if event["type"] == "result" {
+                result = Some(serde_json::from_value::<Output>(event).context("agent output")?);
+                continue;
+            }
+            for (kind, name, body) in run_events(&event) {
+                RunEvent::create()
+                    .step_id(step)
+                    .at(Timestamp::now())
+                    .kind(kind)
+                    .name(name.map(|name| hide(&name, &secrets)))
+                    .body(hide(&body, &secrets))
+                    .exec(&mut db)
+                    .await?;
+            }
+        }
+        let status = child.wait().await?;
+        if !status.success() {
             bail!(
-                "the agent exited with {}: {}",
-                output.status,
-                String::from_utf8_lossy(&output.stderr)
+                "the agent exited with {status}: {}",
+                errors.await.unwrap_or_default()
             );
         }
-        let output: Output = serde_json::from_slice(&output.stdout).context("agent output")?;
+        let output = result.context("the agent printed no result")?;
         if let Some((key, _)) = session {
             let file = find(&home, &format!("{}.jsonl", output.session_id))
                 .context("the agent left no session")?;
@@ -813,6 +850,48 @@ async fn run(dir: &Path, program: &str, args: &[&str]) -> anyhow::Result<String>
         );
     }
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+fn hide(text: &str, secrets: &[&str]) -> String {
+    let mut text = redact(text);
+    for secret in secrets.iter().filter(|secret| secret.len() >= 8) {
+        text = text.replace(secret, "***");
+    }
+    text
+}
+
+fn run_events(event: &serde_json::Value) -> Vec<(&'static str, Option<String>, String)> {
+    let Some(content) = event["message"]["content"].as_array() else {
+        return Vec::new();
+    };
+    content
+        .iter()
+        .filter_map(
+            |part| match (event["type"].as_str(), part["type"].as_str()) {
+                (Some("assistant"), Some("text")) => {
+                    Some(("text", None, part["text"].as_str()?.to_owned()))
+                }
+                (Some("assistant"), Some("tool_use")) => Some((
+                    "tool",
+                    part["name"].as_str().map(str::to_owned),
+                    serde_json::to_string_pretty(&part["input"]).ok()?,
+                )),
+                (Some("user"), Some("tool_result")) => {
+                    let output = match &part["content"] {
+                        serde_json::Value::String(text) => text.clone(),
+                        serde_json::Value::Array(parts) => parts
+                            .iter()
+                            .filter_map(|part| part["text"].as_str())
+                            .collect::<Vec<_>>()
+                            .join("\n"),
+                        _ => String::new(),
+                    };
+                    Some(("output", None, output))
+                }
+                _ => None,
+            },
+        )
+        .collect()
 }
 
 fn redact(text: &str) -> String {

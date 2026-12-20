@@ -104,6 +104,9 @@ const ask = () =>
   });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const say = (type, content) => console.log(JSON.stringify({ type, message: { content } }));
+say("assistant", [{ type: "text", text: `The fake ${agent} is looking around.` }]);
+
 const slow = script.slow?.[agent];
 if (slow && process.env.ANTHROPIC_BASE_URL?.includes(`:${slow.port}/`)) {
   for (const until = Date.now() + slow.ms; Date.now() < until; ) {
@@ -134,4 +137,8 @@ if (!answer) {
   console.error(`the fake agent has no script for ${agent}`);
   process.exit(1);
 }
+say("assistant", [{ type: "tool_use", id: "tool-1", name: "Bash", input: { command: "ls -la" } }]);
+const listing = Array.from({ length: 60 }, (_, line) => `line ${line + 1}`);
+listing.push(`token ${process.env.ANTHROPIC_API_KEY} and ${process.env.GH_TOKEN}`);
+say("user", [{ type: "tool_result", tool_use_id: "tool-1", content: listing.join("\n") }]);
 console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.stringify(answer), session_id: sessionId }));

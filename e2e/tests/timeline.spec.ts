@@ -43,15 +43,46 @@ test("the thread's timeline shows what happened, in order, and the status commen
   expect(at("implementation_reviewer ran")).toBeLessThan(at("CI passed"));
 });
 
-test("long details fold until opened", async ({ page, service }) => {
+test("an agent run folds to one line with its outcome and summary, and unfolds to Claude's text and tool calls", async ({
+  page,
+  service,
+}) => {
   await send(service, issueOpened(1, "Add the feature", "@chaudiere-bot add the feature file"));
   await waitForState(page, service, 1, "waiting_on_user", "merge");
   await openTimeline(page, service, 1);
   const review = activities(page).filter({ hasText: "test_reviewer ran" });
-  const verdict = review.locator("pre");
-  await expect(verdict).toBeHidden();
-  await review.locator("summary").click();
-  await expect(verdict).toHaveText("**Test review**: approved. The tests cover the goal.");
+  await expect(review.locator("[id$=-head]")).toContainText(/test_reviewer ran: ok in \d+s/);
+  await expect(review.locator("[data-summary]")).toHaveText("**Test review**: approved. The tests cover the goal.");
+  const run = review.locator("[data-event]");
+  await expect(run.first()).toBeHidden();
+
+  await review.getByText("the run").click();
+  await expect(run.filter({ hasText: "The fake test_reviewer is looking around." })).toBeVisible();
+  const tool = review.locator('[data-event="tool"]');
+  await expect(tool).toContainText("Bash");
+  await expect(tool).toContainText('"command": "ls -la"');
+  const output = review.locator('[data-event="output"]');
+  await expect(output.locator("pre").first()).toContainText("line 50");
+  await expect(output.locator("pre").first()).not.toContainText("line 51");
+  await expect(output.getByText("11 more lines")).toBeVisible();
+  await output.getByText("11 more lines").click();
+  await expect(output).toContainText("line 60");
+  await expect(output).toContainText("token *** and ***");
+  await expect(output).not.toContainText("fake-token-for");
+});
+
+test("a running agent's events stream into its open fold", async ({ page, service }) => {
+  const slow = script({ slow: { implementer: { port: service.port, ms: 6_000 } } });
+  await send(service, issueOpened(1, "Add the feature", `@chaudiere-bot add the feature file${slow}`));
+  await waitForState(page, service, 1, "running", "implementer");
+  await openTimeline(page, service, 1);
+  const implementer = activities(page).filter({ hasText: "implementer ran: running" });
+  await implementer.getByText("the run").click();
+  await expect(implementer.locator("[data-event]")).toHaveText([/The fake implementer is looking around\./]);
+
+  const done = activities(page).filter({ hasText: /^\S+ implementer ran: ok/ });
+  await expect(done.locator('[data-event="tool"]')).toBeVisible({ timeout: 15_000 });
+  await expect(done.locator("[data-summary]")).toContainText("**Implementation**");
 });
 
 test("the timeline updates live as the thread moves on, without a reload", async ({ page, service }) => {
