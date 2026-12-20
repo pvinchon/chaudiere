@@ -1,7 +1,7 @@
 import { expect, test } from "../support/fixtures.ts";
 import { commits, humanPull, pulls, sha } from "../support/fake-host.ts";
 import { checkSuite, issueComment, pullRequestOpened } from "../support/github-payloads.ts";
-import { botComments, script, send, task, threads, waitForState } from "../support/tasks.ts";
+import { botComments, script, send, thread, issues, waitForState } from "../support/threads.ts";
 
 test("asked on someone else's PR without an ask, the bot asks what to do, then adds commits on top of theirs", async ({
   page,
@@ -35,7 +35,7 @@ test("a failing CI run on someone else's PR the bot was never asked about is lef
   await send(service, pullRequestOpened(number, "Their feature"));
   await send(service, checkSuite("their-feature", "failure"));
   await page.waitForTimeout(1_000);
-  await threads(page, service);
-  await expect(task(page, number)).toHaveCount(0);
+  await issues(page, service);
+  await expect(thread(page, number)).toHaveCount(0);
   expect(commits(service, "main..their-feature")).toEqual(["Human work"]);
 });

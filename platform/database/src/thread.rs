@@ -3,31 +3,87 @@ use jiff::Timestamp;
 #[derive(Debug, toasty::Model)]
 pub struct Thread {
     #[key]
-    pub id: String,
+    #[auto]
+    pub id: i64,
 
-    pub repo: String,
+    #[unique]
+    pub issue_id: String,
 
-    pub number: i64,
+    pub state: ThreadState,
 
-    pub kind: ThreadKind,
+    pub stage: String,
 
-    pub title: String,
+    #[index]
+    pub token: String,
 
-    pub body: String,
+    pub error: Option<String>,
 
-    pub open: bool,
+    #[index]
+    pub branch: Option<String>,
 
-    pub author: String,
+    #[index]
+    pub pull: Option<i64>,
 
-    pub url: String,
+    pub attempts: i64,
 
-    pub screened: bool,
+    pub feedback: Option<String>,
+
+    pub plan: Option<String>,
+
+    pub part: i64,
+
+    #[index]
+    pub lease_owner: Option<String>,
+
+    pub lease_until: Option<Timestamp>,
+
+    pub created_at: Timestamp,
 
     pub updated_at: Timestamp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, toasty::Embed)]
-pub enum ThreadKind {
-    Issue,
-    PullRequest,
+pub enum ThreadState {
+    Queued,
+    Running,
+    Done,
+    Crashed,
+    WaitingOnUser,
+    Blocked,
+    BlockedByScreener,
+    Paused,
+    OutOfTokens,
+    Cancelled,
+}
+
+impl ThreadState {
+    pub fn name(self) -> &'static str {
+        match self {
+            ThreadState::Queued => "queued",
+            ThreadState::Running => "running",
+            ThreadState::WaitingOnUser => "waiting_on_user",
+            ThreadState::Blocked => "blocked",
+            ThreadState::BlockedByScreener => "blocked_by_screener",
+            ThreadState::Paused => "paused",
+            ThreadState::Crashed => "crashed",
+            ThreadState::OutOfTokens => "out_of_tokens",
+            ThreadState::Cancelled => "cancelled",
+            ThreadState::Done => "done",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ThreadState::Queued => "Queued",
+            ThreadState::Running => "Running",
+            ThreadState::WaitingOnUser => "Waiting on user",
+            ThreadState::Blocked => "Blocked",
+            ThreadState::BlockedByScreener => "Blocked by screener",
+            ThreadState::Paused => "Paused",
+            ThreadState::Crashed => "Crashed",
+            ThreadState::OutOfTokens => "Out of tokens",
+            ThreadState::Cancelled => "Cancelled",
+            ThreadState::Done => "Done",
+        }
+    }
 }

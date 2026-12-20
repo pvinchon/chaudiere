@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { putFiles } from "./app.ts";
 import { checkConclusions, commentOn, comments, createRepo, deleteRepo, openIssue, pullCommits, pulls } from "./github.ts";
 import { repoName } from "./run.ts";
-import { settled } from "./tasks.ts";
+import { settled } from "./threads.ts";
 import { liveService } from "./tunnel.ts";
 
 const WORKFLOW = `name: CI
@@ -38,10 +38,10 @@ test("CI failing on the bot's PR is fixed from the GitHub Actions logs until it 
       "Add a hello script",
       `@${bot} Add an executable shell script \`hello.sh\` at the repo root that prints exactly \`Hello, Chaudiere!\`, with a shell test under \`tests/\`. Change nothing else; please go ahead without questions.`,
     );
-    const thread = `${org}/${repo}#${issue.number}`;
+    const issue = `${org}/${repo}#${issue.number}`;
     for (let answers = 0; answers < 3; answers++) {
-      const task = await settled(page, service.url, thread, (state) => state === "waiting_on_user", 20 * 60_000);
-      if ((await task.getAttribute("data-stage")) === "merge") break;
+      const thread = await settled(page, service.url, issue, (state) => state === "waiting_on_user", 20 * 60_000);
+      if ((await thread.getAttribute("data-stage")) === "merge") break;
       await commentOn(repo, issue.number, "Yes, go ahead exactly as described.");
       await page.waitForTimeout(10_000);
     }
@@ -50,7 +50,7 @@ test("CI failing on the bot's PR is fixed from the GitHub Actions logs until it 
       const messages = (await pullCommits(repo, pull.number)).map((c) => c.commit.message);
       expect(messages).toContain(`Fix CI for #${issue.number}`);
     }).toPass({ timeout: 15 * 60_000, intervals: [15_000] });
-    await settled(page, service.url, thread, (state, stage) => state === "waiting_on_user" && stage === "merge");
+    await settled(page, service.url, issue, (state, stage) => state === "waiting_on_user" && stage === "merge");
     const progress = (await comments(repo, pull.number)).filter((c) => c.user.login === `${bot}[bot]`);
     expect(progress.at(-1)?.body).toMatch(/^\*\*CI fix\*\*/);
 

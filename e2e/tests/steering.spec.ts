@@ -1,7 +1,7 @@
 import { expect, test } from "../support/fixtures.ts";
 import { commits, pulls } from "../support/fake-host.ts";
 import { issueComment, issueOpened } from "../support/github-payloads.ts";
-import { botComments, script, send, thread, waitForState } from "../support/tasks.ts";
+import { botComments, script, send, issue, waitForState } from "../support/threads.ts";
 
 test("a mention on the bot's PR steers the work, continuing the session on the same PR", async ({ page, service }) => {
   await send(service, issueOpened(1, "Add the feature", "@chaudiere-bot add the feature file"));
@@ -24,7 +24,7 @@ test("a mention on the bot's PR steers the work, continuing the session on the s
   ]);
   const reply = botComments(page, pull.number).filter({ hasText: "Fake agent on" });
   await expect(reply).toContainText("turn 2 of this session");
-  await expect(thread(page, pull.number).locator("[data-task]")).toHaveCount(0);
+  await expect(issue(page, pull.number).locator("[data-thread]")).toHaveCount(0);
 });
 
 test("a question asked on the PR is answered there, and the answer resumes the work", async ({ page, service }) => {

@@ -1,7 +1,7 @@
 import { expect, test } from "../support/fixtures.ts";
 import { commits, files, pulls } from "../support/fake-host.ts";
 import { issueOpened } from "../support/github-payloads.ts";
-import { botComments, script, send, task, thread, waitForState } from "../support/tasks.ts";
+import { botComments, script, send, thread, issue, waitForState } from "../support/threads.ts";
 
 test("after the interview a PR is opened with test and implementation commits and progress", async ({ page, service }) => {
   await send(service, issueOpened(1, "Add the feature", "@chaudiere-bot add the feature file"));
@@ -12,8 +12,8 @@ test("after the interview a PR is opened with test and implementation commits an
   expect(commits(service, "main..chaudiere/1")).toEqual(["Implement #1", "Add tests for #1"]);
   expect(files(service, "chaudiere/1")).toEqual(expect.arrayContaining(["tests/feature.test.sh", "src/feature.txt"]));
 
-  await expect(task(page, 1).locator("[data-pull]")).toHaveText(`PR #${pull.number}`);
-  await expect(thread(page, 1).locator("[data-step]")).toHaveText(["screener", "interviewer", "tester", "test_reviewer", "implementer", "implementation_reviewer"]);
+  await expect(thread(page, 1).locator("[data-pull]")).toHaveText(`PR #${pull.number}`);
+  await expect(issue(page, 1).locator("[data-step]")).toHaveText(["screener", "interviewer", "tester", "test_reviewer", "implementer", "implementation_reviewer"]);
   await expect(botComments(page, 1).last()).toContainText(`pull/${pull.number}`);
   await expect(botComments(page, pull.number)).toContainText([
     "**Tests**: The fake tester wrote tests/feature.test.sh.",

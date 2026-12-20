@@ -15,11 +15,11 @@ test("an issue and its comment opened on GitHub appear on the dashboard", async 
 
     await page.goto(`https://github.com/${org}/${repo}/issues/${issue.number}`);
 
-    const thread = page.locator(`[data-thread="${org}/${repo}#${issue.number}"]`);
+    const issue = page.locator(`[data-issue="${org}/${repo}#${issue.number}"]`);
     await expect(async () => {
-      await page.goto(`${service.url}/threads`);
-      await expect(thread).toContainText("Webhooks reach the dashboard", { timeout: 1_000 });
-      await expect(thread.locator(`[data-comment="github:${comment.id}"]`)).toContainText("And so do comments", {
+      await page.goto(`${service.url}/issues`);
+      await expect(issue).toContainText("Webhooks reach the dashboard", { timeout: 1_000 });
+      await expect(issue.locator(`[data-comment="github:${comment.id}"]`)).toContainText("And so do comments", {
         timeout: 1_000,
       });
     }).toPass({ timeout: 120_000 });

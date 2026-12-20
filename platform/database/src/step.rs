@@ -7,7 +7,7 @@ pub struct Step {
     pub id: i64,
 
     #[index]
-    pub task_id: i64,
+    pub thread_id: i64,
 
     pub agent: String,
 

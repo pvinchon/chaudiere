@@ -1,7 +1,7 @@
 import { expect, test } from "../support/fixtures.ts";
 import { commits, humanPull, isAncestor, merge, pulls, push, sha } from "../support/fake-host.ts";
 import { checkSuite, issueComment, issueOpened, pullRequestMerged, pullRequestOpened } from "../support/github-payloads.ts";
-import { botComments, send, waitForState } from "../support/tasks.ts";
+import { botComments, send, waitForState } from "../support/threads.ts";
 
 test("when main moves ahead with a conflict, the bot rebases its own PR and it merges cleanly again", async ({
   page,

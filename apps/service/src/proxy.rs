@@ -1,4 +1,4 @@
-use database::{Task, TaskState};
+use database::{Thread, ThreadState};
 use topcoat::{
     Result,
     context::{Cx, context},
@@ -52,11 +52,11 @@ async fn forward(cx: &Cx, body: Bytes) -> Result<Response> {
         .unwrap_or_default()
         .to_owned();
     let running = !token.is_empty()
-        && Task::filter_by_token(token)
+        && Thread::filter_by_token(token)
             .exec(&mut crate::db(cx))
             .await?
             .iter()
-            .any(|task| task.state == TaskState::Running);
+            .any(|thread| thread.state == ThreadState::Running);
     if !running {
         return Err(unauthorized().into());
     }

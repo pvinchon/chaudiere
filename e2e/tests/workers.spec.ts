@@ -3,7 +3,7 @@ import { expect, test } from "../support/fixtures.ts";
 import { commits, healthyRepo, seedRepo } from "../support/fake-host.ts";
 import { deliver, issueOpened } from "../support/github-payloads.ts";
 import { type Service, startService, WEBHOOK_SECRET } from "../support/service.ts";
-import { botComments, script, send, task, threads, waitForState } from "../support/tasks.ts";
+import { botComments, script, send, thread, issues, waitForState } from "../support/threads.ts";
 
 async function workers(page: Page, service: Service) {
   await page.goto(`${service.url}/workers`);
@@ -21,9 +21,9 @@ async function busyFirst(page: Page, lease: number) {
   return { first, second };
 }
 
-async function ownerOf(page: Page, service: Service, thread: string) {
+async function ownerOf(page: Page, service: Service, issue: string) {
   await workers(page, service);
-  return page.locator("[data-instance]", { has: page.locator(`[data-worker][data-thread="${thread}"]`) });
+  return page.locator("[data-instance]", { has: page.locator(`[data-worker][data-issue="${issue}"]`) });
 }
 
 test.describe("with one worker", () => {
@@ -36,8 +36,8 @@ test.describe("with one worker", () => {
       await send(service, issueOpened(2, "Second", "@chaudiere-bot second"));
 
       await workers(page, service);
-      await expect(page.locator("[data-worker]")).toHaveAttribute("data-thread", "acme/app#1");
-      await expect(page.locator("[data-queued]")).toHaveAttribute("data-thread", "acme/app#2");
+      await expect(page.locator("[data-worker]")).toHaveAttribute("data-issue", "acme/app#1");
+      await expect(page.locator("[data-queued]")).toHaveAttribute("data-issue", "acme/app#2");
       await waitForState(page, service, 2, "queued");
 
       await waitForState(page, service, 1, "waiting_on_user", "merge");
@@ -50,7 +50,7 @@ test.describe("with one worker", () => {
   });
 });
 
-test("the same webhook delivered to two instances creates one task", async ({ page }) => {
+test("the same webhook delivered to two instances creates one thread", async ({ page }) => {
   const first = await startService({ env: instance(3) });
   const second = await startService({ join: first, env: instance(3) });
   try {
@@ -63,8 +63,8 @@ test("the same webhook delivered to two instances creates one task", async ({ pa
     ]);
     expect(answers.map((answer) => answer.text).sort()).toEqual(["duplicate", "stored"]);
     await waitForState(page, first, 1, "waiting_on_user", "merge");
-    await threads(page, second);
-    await expect(task(page, 1)).toHaveCount(1);
+    await issues(page, second);
+    await expect(thread(page, 1)).toHaveCount(1);
     await expect(botComments(page, 1).filter({ hasText: "Clear enough, starting." })).toHaveCount(1);
     await workers(page, first);
     await expect(page.locator("[data-instance]")).toHaveCount(2);
@@ -74,7 +74,7 @@ test("the same webhook delivered to two instances creates one task", async ({ pa
   }
 });
 
-test("a killed instance's task is resumed by another once its lease expires, on a fresh disk", async ({ page }) => {
+test("a killed instance's thread is resumed by another once its lease expires, on a fresh disk", async ({ page }) => {
   const { first, second } = await busyFirst(page, 3);
   try {
     const owner = await ownerOf(page, second, "acme/app#1");
@@ -95,7 +95,7 @@ test("a killed instance's task is resumed by another once its lease expires, on 
   }
 });
 
-test("an instance shut down cleanly hands its task over straight away", async ({ page }) => {
+test("an instance shut down cleanly hands its thread over straight away", async ({ page }) => {
   const { first, second } = await busyFirst(page, 600);
   try {
     await expect(await ownerOf(page, second, "acme/app#1")).toHaveCount(1);

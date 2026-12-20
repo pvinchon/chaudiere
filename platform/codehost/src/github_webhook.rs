@@ -2,7 +2,7 @@ use hmac::{Hmac, Mac};
 use serde::Deserialize;
 use sha2::Sha256;
 
-use crate::{Change, CiResult, CommentSnapshot, Merged, Post, Repo, ThreadKind, ThreadSnapshot};
+use crate::{Change, CiResult, CommentSnapshot, IssueKind, IssueSnapshot, Merged, Post, Repo};
 
 pub fn signature_is_valid(secret: &str, body: &[u8], header: &str) -> bool {
     let Some(hex_digest) = header.strip_prefix("sha256=") else {
@@ -72,11 +72,11 @@ fn can_write(association: Option<&str>) -> bool {
     matches!(association, Some("OWNER" | "MEMBER" | "COLLABORATOR"))
 }
 
-fn kind_of(issue: &Issue) -> ThreadKind {
+fn kind_of(issue: &Issue) -> IssueKind {
     if issue.pull_request.is_some() {
-        ThreadKind::PullRequest
+        IssueKind::PullRequest
     } else {
-        ThreadKind::Issue
+        IssueKind::Issue
     }
 }
 
@@ -96,8 +96,8 @@ fn created(action: &str, comment: &Comment) -> Option<Post> {
     })
 }
 
-fn thread(repository: Repository, issue: Issue, kind: ThreadKind) -> ThreadSnapshot {
-    ThreadSnapshot {
+fn snapshot(repository: Repository, issue: Issue, kind: IssueKind) -> IssueSnapshot {
+    IssueSnapshot {
         repo: Repo {
             owner: repository.owner.login,
             name: repository.name,
@@ -209,29 +209,29 @@ pub fn parse(event: &str, body: &[u8]) -> anyhow::Result<Option<Change>> {
         ("issues", Some(issue), _, _) => {
             let opened = opened(&action, &issue);
             let kind = kind_of(&issue);
-            Some(Change::Thread {
-                thread: thread(repository, issue, kind),
+            Some(Change::Issue {
+                issue: snapshot(repository, issue, kind),
                 opened,
             })
         }
         ("pull_request", _, Some(pull), _) => {
             let opened = opened(&action, &pull);
-            Some(Change::Thread {
-                thread: thread(repository, pull, ThreadKind::PullRequest),
+            Some(Change::Issue {
+                issue: snapshot(repository, pull, IssueKind::PullRequest),
                 opened,
             })
         }
         ("issue_comment", Some(issue), _, Some(body)) if action != "deleted" => {
             let kind = kind_of(&issue);
             Some(Change::Comment {
-                thread: thread(repository, issue, kind),
+                issue: snapshot(repository, issue, kind),
                 created: created(&action, &body),
                 comment: comment(body),
             })
         }
         ("pull_request_review_comment", _, Some(pull), Some(body)) if action != "deleted" => {
             Some(Change::Comment {
-                thread: thread(repository, pull, ThreadKind::PullRequest),
+                issue: snapshot(repository, pull, IssueKind::PullRequest),
                 created: created(&action, &body),
                 comment: comment(body),
             })
@@ -325,41 +325,40 @@ mod tests {
     }
 
     #[test]
-    fn an_opened_issue_becomes_a_thread() {
+    fn an_opened_issue_becomes_a_issue() {
         let body = format!(
             r#"{{"action": "opened", "issue": {}, {REPOSITORY}}}"#,
             issue("")
         );
-        let Some(Change::Thread { thread, opened }) = parse("issues", body.as_bytes()).unwrap()
+        let Some(Change::Issue { issue, opened }) = parse("issues", body.as_bytes()).unwrap()
         else {
-            panic!("expected a thread");
+            panic!("expected an issue");
         };
         assert_eq!(opened.unwrap().author, "ann");
-        assert_eq!(thread.id(), "acme/app#7");
-        assert_eq!(thread.kind, ThreadKind::Issue);
-        assert!(thread.open);
-        assert_eq!(thread.author, "ann");
+        assert_eq!(issue.id(), "acme/app#7");
+        assert_eq!(issue.kind, IssueKind::Issue);
+        assert!(issue.open);
+        assert_eq!(issue.author, "ann");
     }
 
     #[test]
-    fn a_comment_on_a_pull_request_belongs_to_a_pull_request_thread() {
+    fn a_comment_on_a_pull_request_belongs_to_a_pull_request_issue() {
         let body = format!(
             r#"{{"action": "created", "issue": {}, "comment": {{"id": 99, "user": {{"login": "bob"}}, "body": "Looks good", "html_url": "u"}}, {REPOSITORY}}}"#,
             issue(r#", "pull_request": {}"#)
         );
-        let Some(Change::Comment {
-            thread, comment, ..
-        }) = parse("issue_comment", body.as_bytes()).unwrap()
+        let Some(Change::Comment { issue, comment, .. }) =
+            parse("issue_comment", body.as_bytes()).unwrap()
         else {
             panic!("expected a comment");
         };
-        assert_eq!(thread.kind, ThreadKind::PullRequest);
+        assert_eq!(issue.kind, IssueKind::PullRequest);
         assert_eq!(comment.id, "github:99");
         assert_eq!(comment.body, "Looks good");
     }
 
     #[test]
-    fn events_without_threads_are_ignored() {
+    fn events_without_issues_are_ignored() {
         let body = format!(r#"{{"zen": "Keep it simple", {REPOSITORY}}}"#);
         assert_eq!(parse("ping", body.as_bytes()).unwrap(), None);
         assert_eq!(parse("ping", br#"{"zen": "x"}"#).unwrap(), None);

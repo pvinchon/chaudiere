@@ -3,10 +3,10 @@ mod agents;
 mod dashboard;
 mod fake;
 mod inbox;
+mod issues;
 mod metrics;
 mod proxy;
 mod repos;
-mod threads;
 mod webhooks;
 mod workers;
 

@@ -7,7 +7,7 @@ use std::{
 
 use anyhow::{Context, bail};
 use codehost::{CodeHost, Repo};
-use database::{Comment, Db, Instance, Session, Step, Task, TaskState, Thread};
+use database::{Comment, Db, Instance, Issue, Session, Step, Thread, ThreadState};
 use jiff::Timestamp;
 use serde::{Deserialize, de::DeserializeOwned};
 use tokio::sync::{Mutex, Notify};
@@ -146,8 +146,9 @@ struct Decision {
     next: Option<String>,
 }
 
-pub fn plan_of(task: &Task) -> Vec<String> {
-    task.plan
+pub fn plan_of(thread: &Thread) -> Vec<String> {
+    thread
+        .plan
         .as_deref()
         .and_then(|plan| serde_json::from_str(plan).ok())
         .unwrap_or_default()
@@ -185,8 +186,8 @@ struct Built {
 
 #[derive(Clone)]
 struct Work<'a> {
-    task: &'a Task,
     thread: &'a Thread,
+    issue: &'a Issue,
     comments: &'a [Comment],
     repo: Repo,
     path: Option<String>,
@@ -196,28 +197,25 @@ impl Work<'_> {
     fn heading(&self) -> String {
         format!(
             "{} {} ({}), titled \"{}\".",
-            if self.thread.kind == database::ThreadKind::Issue {
+            if self.issue.kind == database::IssueKind::Issue {
                 "Issue"
             } else {
                 "Pull request"
             },
-            self.thread.id,
-            self.thread.url,
-            self.thread.title
+            self.issue.id,
+            self.issue.url,
+            self.issue.title
         )
     }
 
     fn opening(&self) -> String {
-        format!(
-            "{} opened it with:\n{}",
-            self.thread.author, self.thread.body
-        )
+        format!("{} opened it with:\n{}", self.issue.author, self.issue.body)
     }
 }
 
 fn written(bot: &str, comment: &Comment) -> String {
     let you = if comment.author == bot { " (you)" } else { "" };
-    let place = match comment.thread_id.rsplit_once('#') {
+    let place = match comment.issue_id.rsplit_once('#') {
         Some((_, number)) => format!(" on #{number}"),
         None => String::new(),
     };
@@ -258,67 +256,67 @@ impl Agents {
             .await?;
         database::renew(&self.db, &self.pool.instance, self.lease_until()).await?;
         let now = Timestamp::now();
-        let mut waiting: Vec<Task> = Task::all()
+        let mut waiting: Vec<Thread> = Thread::all()
             .exec(&mut db)
             .await?
             .into_iter()
-            .filter(|task| {
-                task.state == TaskState::Queued
-                    || (task.state == TaskState::Running
-                        && task.lease_until.is_none_or(|until| until < now))
+            .filter(|thread| {
+                thread.state == ThreadState::Queued
+                    || (thread.state == ThreadState::Running
+                        && thread.lease_until.is_none_or(|until| until < now))
             })
             .collect();
-        waiting.sort_by_key(|task| task.updated_at);
+        waiting.sort_by_key(|thread| thread.updated_at);
         let mut busy = self.pool.busy.lock().await;
         let ids: Vec<i64> = busy.keys().copied().collect();
         for id in ids {
-            let task = Task::get_by_id(&mut db, id).await?;
-            let mine = task.lease_owner.as_deref() == Some(self.pool.instance.as_str());
-            let stopped = !matches!(task.state, TaskState::Running | TaskState::Queued);
-            if (stopped || (task.state == TaskState::Running && !mine))
+            let thread = Thread::get_by_id(&mut db, id).await?;
+            let mine = thread.lease_owner.as_deref() == Some(self.pool.instance.as_str());
+            let stopped = !matches!(thread.state, ThreadState::Running | ThreadState::Queued);
+            if (stopped || (thread.state == ThreadState::Running && !mine))
                 && let Some(handle) = busy.remove(&id)
             {
                 handle.abort();
             }
         }
         drop(busy);
-        for task in waiting {
+        for thread in waiting {
             let mut busy = self.pool.busy.lock().await;
             if busy.len() >= self.pool.workers {
                 break;
             }
-            if busy.contains_key(&task.id) {
+            if busy.contains_key(&thread.id) {
                 continue;
             }
             if database::claim(
                 &self.db,
-                task.id,
+                thread.id,
                 &self.pool.instance,
                 self.lease_until(),
                 &token(),
             )
             .await?
             {
-                let handle = tokio::spawn(self.clone().drive(task.id));
-                busy.insert(task.id, handle.abort_handle());
+                let handle = tokio::spawn(self.clone().drive(thread.id));
+                busy.insert(thread.id, handle.abort_handle());
             }
         }
         Ok(())
     }
 
-    async fn drive(self, task: i64) {
+    async fn drive(self, thread: i64) {
         loop {
-            let progressed = match self.step(task).await {
+            let progressed = match self.step(thread).await {
                 Ok(progressed) => progressed,
                 Err(error) => {
-                    self.crash(task, error).await;
+                    self.crash(thread, error).await;
                     false
                 }
             };
             let claimed = progressed
                 && database::claim(
                     &self.db,
-                    task,
+                    thread,
                     &self.pool.instance,
                     self.lease_until(),
                     &token(),
@@ -326,7 +324,7 @@ impl Agents {
                 .await
                 .unwrap_or(false);
             if !claimed {
-                self.pool.busy.lock().await.remove(&task);
+                self.pool.busy.lock().await.remove(&thread);
                 self.pool.wake.notify_one();
                 return;
             }
@@ -339,12 +337,12 @@ impl Agents {
         }
     }
 
-    async fn crash(&self, task: i64, error: anyhow::Error) {
+    async fn crash(&self, thread: i64, error: anyhow::Error) {
         let mut db = self.db.clone();
         let tokens = out_of_tokens(&format!("{error:#}"));
         let (state, comment) = if tokens {
             (
-                TaskState::OutOfTokens,
+                ThreadState::OutOfTokens,
                 "I ran out of tokens, so I stopped here. An admin can retry this once tokens are available, and I will carry on where I stopped.".to_owned(),
             )
         } else {
@@ -358,29 +356,34 @@ impl Agents {
                 reason.push_str("...");
             }
             (
-                TaskState::Crashed,
+                ThreadState::Crashed,
                 format!(
                     "I crashed while working on this: {reason}\n\nAn admin can retry it from the dashboard."
                 ),
             )
         };
-        let _ = Task::filter_by_id(task)
+        let _ = Thread::filter_by_id(thread)
             .update()
             .state(state)
             .error(Some(format!("{error:#}")))
             .updated_at(Timestamp::now())
             .exec(&mut db)
             .await;
-        if let Ok(task) = Task::get_by_id(&mut db, task).await
-            && let Ok(thread) = Thread::get_by_id(&mut db, &task.thread_id).await
+        if let Ok(thread) = Thread::get_by_id(&mut db, thread).await
+            && let Ok(issue) = Issue::get_by_id(&mut db, &thread.issue_id).await
         {
-            let _ = self.reply(&thread, &comment).await;
+            let _ = self.reply(&issue, &comment).await;
         }
     }
 
-    async fn set(&self, task: i64, state: TaskState, stage: Option<&str>) -> anyhow::Result<()> {
+    async fn set(
+        &self,
+        thread: i64,
+        state: ThreadState,
+        stage: Option<&str>,
+    ) -> anyhow::Result<()> {
         let mut db = self.db.clone();
-        let mut update = Task::filter_by_id(task)
+        let mut update = Thread::filter_by_id(thread)
             .update()
             .state(state)
             .updated_at(Timestamp::now());
@@ -391,15 +394,15 @@ impl Agents {
         Ok(())
     }
 
-    pub async fn reply(&self, thread: &Thread, body: &str) -> anyhow::Result<()> {
-        let repo = repo_of(thread)?;
+    pub async fn reply(&self, issue: &Issue, body: &str) -> anyhow::Result<()> {
+        let repo = repo_of(issue)?;
         let posted = self
             .code_host
-            .comment(&repo, thread.number as u64, body)
+            .comment(&repo, issue.number as u64, body)
             .await?;
         let mut db = self.db.clone();
         Comment::upsert_by_id(posted.id)
-            .thread_id(thread.id.clone())
+            .issue_id(issue.id.clone())
             .author(self.bot_login())
             .body(body.to_owned())
             .url(posted.url)
@@ -410,13 +413,13 @@ impl Agents {
         Ok(())
     }
 
-    async fn step(&self, task_id: i64) -> anyhow::Result<bool> {
+    async fn step(&self, thread_id: i64) -> anyhow::Result<bool> {
         let mut db = self.db.clone();
-        let task = Task::get_by_id(&mut db, task_id).await?;
-        if task.state != TaskState::Running
-            || task.lease_owner.as_deref() != Some(&self.pool.instance)
+        let thread = Thread::get_by_id(&mut db, thread_id).await?;
+        if thread.state != ThreadState::Running
+            || thread.lease_owner.as_deref() != Some(&self.pool.instance)
             || !matches!(
-                task.stage.as_str(),
+                thread.stage.as_str(),
                 INTERVIEWER
                     | TESTER
                     | IMPLEMENTER
@@ -429,29 +432,29 @@ impl Agents {
         {
             return Ok(false);
         }
-        let mut task = task;
-        let thread = Thread::get_by_id(&mut db, &task.thread_id).await?;
-        if thread.kind == database::ThreadKind::PullRequest && task.pull.is_none() {
+        let mut thread = thread;
+        let issue = Issue::get_by_id(&mut db, &thread.issue_id).await?;
+        if issue.kind == database::IssueKind::PullRequest && thread.pull.is_none() {
             let head = self
                 .code_host
-                .pull_head(&repo_of(&thread)?, thread.number as u64)
+                .pull_head(&repo_of(&issue)?, issue.number as u64)
                 .await?;
-            Task::filter_by_id(task_id)
+            Thread::filter_by_id(thread_id)
                 .update()
                 .branch(Some(head))
-                .pull(Some(thread.number))
+                .pull(Some(issue.number))
                 .exec(&mut db)
                 .await?;
-            task = Task::get_by_id(&mut db, task_id).await?;
+            thread = Thread::get_by_id(&mut db, thread_id).await?;
         }
-        let mut comments = Comment::filter_by_thread_id(thread.id.clone())
+        let mut comments = Comment::filter_by_issue_id(issue.id.clone())
             .exec(&mut db)
             .await?;
-        let pull = match task.pull.filter(|pull| *pull != thread.number) {
+        let pull = match thread.pull.filter(|pull| *pull != issue.number) {
             Some(pull) => {
-                let pull = Thread::get_by_id(&mut db, &format!("{}#{pull}", thread.repo)).await?;
+                let pull = Issue::get_by_id(&mut db, &format!("{}#{pull}", issue.repo)).await?;
                 comments.extend(
-                    Comment::filter_by_thread_id(pull.id.clone())
+                    Comment::filter_by_issue_id(pull.id.clone())
                         .exec(&mut db)
                         .await?,
                 );
@@ -461,10 +464,10 @@ impl Agents {
         };
         comments.sort_by_key(|comment| comment.created_at);
         let context = Work {
-            task: &task,
             thread: &thread,
+            issue: &issue,
             comments: &comments,
-            repo: repo_of(&thread)?,
+            repo: repo_of(&issue)?,
             path: None,
         };
 
@@ -472,7 +475,7 @@ impl Agents {
             return Ok(false);
         }
 
-        match task.stage.as_str() {
+        match thread.stage.as_str() {
             INTERVIEWER => {
                 let interview: Interview = self.converse(&context, INTERVIEWER, None).await?;
                 let bot = self.bot_login();
@@ -481,31 +484,33 @@ impl Agents {
                     .rev()
                     .find(|comment| comment.author != bot)
                     .is_some_and(|comment| {
-                        Some(&comment.thread_id) == pull.as_ref().map(|pull| &pull.id)
+                        Some(&comment.issue_id) == pull.as_ref().map(|pull| &pull.id)
                     });
-                let target = pull.as_ref().filter(|_| asked_on_pull).unwrap_or(&thread);
+                let target = pull.as_ref().filter(|_| asked_on_pull).unwrap_or(&issue);
                 self.reply(target, &interview.comment).await?;
                 match interview.action {
                     InterviewAction::Ask => {
-                        self.set(task_id, TaskState::WaitingOnUser, None).await?
+                        self.set(thread_id, ThreadState::WaitingOnUser, None)
+                            .await?
                     }
                     InterviewAction::Start => {
-                        if task.pull.is_none() {
+                        if thread.pull.is_none() {
                             let plan = (interview.plan.len() > 1)
                                 .then(|| serde_json::to_string(&interview.plan))
                                 .transpose()?;
                             let mut db = self.db.clone();
-                            Task::filter_by_id(task_id)
+                            Thread::filter_by_id(thread_id)
                                 .update()
                                 .plan(plan)
                                 .exec(&mut db)
                                 .await?;
                         }
-                        self.set(task_id, TaskState::Queued, Some(TESTER)).await?
+                        self.set(thread_id, ThreadState::Queued, Some(TESTER))
+                            .await?
                     }
                 }
             }
-            TESTER | IMPLEMENTER | CI_FIXER => self.build(&context, &task.stage).await?,
+            TESTER | IMPLEMENTER | CI_FIXER => self.build(&context, &thread.stage).await?,
             PLANNER => self.plan_next(&context).await?,
             REBASER => self.rebase(&context).await?,
             reviewer => self.review(&context, reviewer).await?,
@@ -516,7 +521,7 @@ impl Agents {
     async fn screen(&self, context: &Work<'_>) -> anyhow::Result<bool> {
         let bot = self.bot_login();
         let mut unscreened = Vec::new();
-        if !context.thread.screened {
+        if !context.issue.screened {
             unscreened.push(context.opening());
         }
         unscreened.extend(
@@ -536,8 +541,8 @@ impl Agents {
         );
         let (screening, _): (Screening, _) = self.invoke(context, SCREENER, &message, None).await?;
         if screening.flagged {
-            self.reply(context.thread, &screening.reason).await?;
-            self.set(context.task.id, TaskState::BlockedByScreener, None)
+            self.reply(context.issue, &screening.reason).await?;
+            self.set(context.thread.id, ThreadState::BlockedByScreener, None)
                 .await?;
             return Ok(false);
         }
@@ -547,7 +552,7 @@ impl Agents {
             .filter(|comment| !comment.screened)
             .map(|comment| comment.id.clone())
             .collect();
-        mark_screened(&self.db, &context.thread.id, Some(&ids)).await?;
+        mark_screened(&self.db, &context.issue.id, Some(&ids)).await?;
         Ok(true)
     }
 
@@ -558,7 +563,7 @@ impl Agents {
         extra: Option<String>,
     ) -> anyhow::Result<T> {
         let mut db = self.db.clone();
-        let key = format!("{}:{agent}", context.thread.id);
+        let key = format!("{}:{agent}", context.issue.id);
         let previous = Session::filter_by_id(key.clone())
             .first()
             .exec(&mut db)
@@ -590,8 +595,8 @@ impl Agents {
             }
         };
         let mut message = format!("Agent: {agent}\n\n{body}");
-        let plan = plan_of(context.task);
-        if let Some(current) = plan.get(context.task.part as usize) {
+        let plan = plan_of(context.thread);
+        if let Some(current) = plan.get(context.thread.part as usize) {
             message.push_str(&format!(
                 "\n\nThe agreed plan has {} pull requests, merged one after another:\n{}\n\nThe current one is part {}: {current}",
                 plan.len(),
@@ -600,7 +605,7 @@ impl Agents {
                     .map(|(at, part)| format!("{}. {part}", at + 1))
                     .collect::<Vec<_>>()
                     .join("\n"),
-                context.task.part + 1
+                context.thread.part + 1
             ));
         }
         if let Some(extra) = extra {
@@ -622,7 +627,7 @@ impl Agents {
     ) -> anyhow::Result<(T, String)> {
         let mut db = self.db.clone();
         let step = Step::create()
-            .task_id(context.task.id)
+            .thread_id(context.thread.id)
             .agent(agent)
             .started_at(Timestamp::now())
             .exec(&mut db)
@@ -651,7 +656,7 @@ impl Agents {
     ) -> anyhow::Result<String> {
         let prompt = prompt(&self.prompts, agent)?;
         let repo_token = self.code_host.repo_token(&context.repo).await?;
-        let place = self.place(context.thread);
+        let place = self.place(context.issue);
         let home = place.join("home");
         let work = place.join("work");
         std::fs::create_dir_all(&home)?;
@@ -676,7 +681,7 @@ impl Agents {
             )
             .env("HOME", &home)
             .env("ANTHROPIC_BASE_URL", &self.proxy_url)
-            .env("ANTHROPIC_API_KEY", &context.task.token)
+            .env("ANTHROPIC_API_KEY", &context.thread.token)
             .env("GH_TOKEN", &repo_token)
             .args(["-p", message])
             .args(["--output-format", "json"])
@@ -719,20 +724,16 @@ impl Agents {
     }
 }
 
-pub async fn mark_screened(
-    db: &Db,
-    thread_id: &str,
-    only: Option<&[String]>,
-) -> anyhow::Result<()> {
+pub async fn mark_screened(db: &Db, issue_id: &str, only: Option<&[String]>) -> anyhow::Result<()> {
     let mut db = db.clone();
-    Thread::filter_by_id(thread_id.to_owned())
+    Issue::filter_by_id(issue_id.to_owned())
         .update()
         .screened(true)
         .exec(&mut db)
         .await?;
     let ids = match only {
         Some(only) => only.to_vec(),
-        None => Comment::filter_by_thread_id(thread_id.to_owned())
+        None => Comment::filter_by_issue_id(issue_id.to_owned())
             .exec(&mut db)
             .await?
             .into_iter()
@@ -778,8 +779,8 @@ fn redact(text: &str) -> String {
     out
 }
 
-pub fn repo_of(thread: &Thread) -> anyhow::Result<Repo> {
-    let (owner, name) = thread.repo.split_once('/').context("bad repo name")?;
+pub fn repo_of(issue: &Issue) -> anyhow::Result<Repo> {
+    let (owner, name) = issue.repo.split_once('/').context("bad repo name")?;
     Ok(Repo {
         owner: owner.to_owned(),
         name: name.to_owned(),

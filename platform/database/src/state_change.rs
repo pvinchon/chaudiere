@@ -1,6 +1,6 @@
 use jiff::Timestamp;
 
-use crate::TaskState;
+use crate::ThreadState;
 
 #[derive(Debug, toasty::Model)]
 #[table = "state_changes"]
@@ -10,9 +10,9 @@ pub struct StateChange {
     pub id: i64,
 
     #[index]
-    pub task_id: i64,
+    pub thread_id: i64,
 
-    pub state: TaskState,
+    pub state: ThreadState,
 
     pub at: Timestamp,
 }

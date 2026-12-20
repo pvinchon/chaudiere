@@ -7,21 +7,21 @@ export const send = (service: Service, event: { event: string; payload: object }
 
 export const script = (steps: object) => `\n\n\`\`\`fake-agent\n${JSON.stringify(steps)}\n\`\`\``;
 
-export const thread = (page: Page, number: number) => page.locator(`[data-thread="acme/app#${number}"]`);
+export const issue = (page: Page, number: number) => page.locator(`[data-issue="acme/app#${number}"]`);
 
-export const task = (page: Page, number: number) => thread(page, number).locator("[data-task]");
+export const thread = (page: Page, number: number) => issue(page, number).locator("[data-thread]");
 
 export const botComments = (page: Page, number: number) =>
-  thread(page, number).locator("[data-comment]", { hasText: "chaudiere-bot[bot]" });
+  issue(page, number).locator("[data-comment]", { hasText: "chaudiere-bot[bot]" });
 
-export async function threads(page: Page, service: Service) {
-  await page.goto(`${service.url}/threads`);
+export async function issues(page: Page, service: Service) {
+  await page.goto(`${service.url}/issues`);
 }
 
 export async function waitForState(page: Page, service: Service, number: number, state: string, stage?: string) {
   await expect(async () => {
-    await threads(page, service);
-    await expect(task(page, number)).toHaveAttribute("data-state", state, { timeout: 500 });
-    if (stage) await expect(task(page, number)).toHaveAttribute("data-stage", stage, { timeout: 500 });
+    await issues(page, service);
+    await expect(thread(page, number)).toHaveAttribute("data-state", state, { timeout: 500 });
+    if (stage) await expect(thread(page, number)).toHaveAttribute("data-stage", stage, { timeout: 500 });
   }).toPass({ timeout: 15_000 });
 }

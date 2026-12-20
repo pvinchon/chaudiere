@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { putFiles } from "./app.ts";
 import { branchWithFile, commentOn, createRepo, deleteRepo, openPull, pullCommits, putOnBranch } from "./github.ts";
 import { repoName } from "./run.ts";
-import { settled } from "./tasks.ts";
+import { settled } from "./threads.ts";
 import { liveService } from "./tunnel.ts";
 
 test("asked on a human's PR, Claude's commits go on top of theirs, and main is merged in when it conflicts, without rewriting them", async ({ page }) => {
@@ -25,10 +25,10 @@ test("asked on a human's PR, Claude's commits go on top of theirs, and main is m
       pull.number,
       `@${bot} Please make \`greet.sh\` print \`Hi, <name>!\` when given a name as its first argument, and add a shell test under \`tests/\`. Go ahead without questions.`,
     );
-    const thread = `${org}/${repo}#${pull.number}`;
+    const issue = `${org}/${repo}#${pull.number}`;
     for (let answers = 0; answers < 3; answers++) {
-      const task = await settled(page, service.url, thread, (state) => state === "waiting_on_user", 20 * 60_000);
-      if ((await task.getAttribute("data-stage")) === "merge") break;
+      const thread = await settled(page, service.url, issue, (state) => state === "waiting_on_user", 20 * 60_000);
+      if ((await thread.getAttribute("data-stage")) === "merge") break;
       await commentOn(repo, pull.number, "Yes, go ahead exactly as described.");
       await page.waitForTimeout(10_000);
     }

@@ -1,12 +1,12 @@
 import { expect, test } from "../support/fixtures.ts";
 import { commits, files } from "../support/fake-host.ts";
 import { issueComment, issueOpened } from "../support/github-payloads.ts";
-import { botComments, script, send, thread, waitForState } from "../support/tasks.ts";
+import { botComments, script, send, issue, waitForState } from "../support/threads.ts";
 
 test("each build step is reviewed, and progress shows every verdict", async ({ page, service }) => {
   await send(service, issueOpened(1, "Add the feature", "@chaudiere-bot add the feature file"));
   await waitForState(page, service, 1, "waiting_on_user", "merge");
-  await expect(thread(page, 1).locator("[data-step]")).toHaveText([
+  await expect(issue(page, 1).locator("[data-step]")).toHaveText([
     "screener",
     "interviewer",
     "tester",

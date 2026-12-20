@@ -1,7 +1,7 @@
 import { expect, test } from "../support/fixtures.ts";
 import { commits, failCi } from "../support/fake-host.ts";
 import { checkSuite, issueComment, issueOpened } from "../support/github-payloads.ts";
-import { botComments, send, threads, waitForState } from "../support/tasks.ts";
+import { botComments, send, issues, waitForState } from "../support/threads.ts";
 
 const fixes = (service: Parameters<typeof commits>[0]) =>
   commits(service, "main..chaudiere/1").filter((message) => message === "Fix CI for #1").length;
@@ -37,7 +37,7 @@ test("CI that never passes is escalated to the user after the retry cap", async 
   }
   await send(service, checkSuite("chaudiere/1", "failure"));
   await waitForState(page, service, 1, "waiting_on_user", "ci_fixer");
-  await threads(page, service);
+  await issues(page, service);
   await expect(botComments(page, 1).last()).toContainText("I tried 3 times and CI still fails.");
   expect(fixes(service)).toBe(3);
 

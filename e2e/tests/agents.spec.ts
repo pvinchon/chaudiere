@@ -2,11 +2,11 @@ import { expect, test } from "../support/fixtures.ts";
 import { bot, issueComment, issueOpened, stranger } from "../support/github-payloads.ts";
 import { healthyRepo, seedRepo } from "../support/fake-host.ts";
 import { ANTHROPIC_KEY, startService } from "../support/service.ts";
-import { botComments, script, send, task, thread, threads, waitForState } from "../support/tasks.ts";
+import { botComments, script, send, thread, issue, issues, waitForState } from "../support/threads.ts";
 
 const asks = script({ interviewer: [{ action: "ask", comment: "Which pages? 1 question left." }] });
 
-test("mentioning the bot gets a reply and the task shows on the dashboard", async ({ page, service }) => {
+test("mentioning the bot gets a reply and the thread shows on the dashboard", async ({ page, service }) => {
   await send(service, issueOpened(1, "Add dark mode", "@chaudiere-bot can you take this?"));
   await waitForState(page, service, 1, "waiting_on_user", "merge");
   await expect(botComments(page, 1).first()).toContainText("Fake agent on claude-sonnet-5-5, turn 1 of this session.");
@@ -15,20 +15,20 @@ test("mentioning the bot gets a reply and the task shows on the dashboard", asyn
 test("an issue without a mention gets no reply", async ({ page, service }) => {
   await send(service, issueOpened(2, "Quiet", "Nobody is called here"));
   await send(service, issueComment(2, "Quiet", 20, "Still no `@chaudiere-bot` call"));
-  await threads(page, service);
-  await expect(thread(page, 2)).toContainText("Still no");
-  await expect(task(page, 2)).toHaveCount(0);
+  await issues(page, service);
+  await expect(issue(page, 2)).toContainText("Still no");
+  await expect(thread(page, 2)).toHaveCount(0);
 });
 
 test("the bot's own reply does not start another run", async ({ page, service }) => {
   await send(service, issueOpened(3, "Loop", `@chaudiere-bot hello${asks}`));
   await waitForState(page, service, 3, "waiting_on_user");
-  const steps = await task(page, 3).getAttribute("data-steps");
+  const steps = await thread(page, 3).getAttribute("data-steps");
   await send(service, issueComment(3, "Loop", 30, "Echoing @chaudiere-bot hello", { author: bot }));
-  await threads(page, service);
-  await expect(thread(page, 3).locator('[data-comment="github:30"]')).toBeVisible();
-  await expect(task(page, 3)).toHaveAttribute("data-state", "waiting_on_user");
-  await expect(task(page, 3)).toHaveAttribute("data-steps", steps ?? "");
+  await issues(page, service);
+  await expect(issue(page, 3).locator('[data-comment="github:30"]')).toBeVisible();
+  await expect(thread(page, 3)).toHaveAttribute("data-state", "waiting_on_user");
+  await expect(thread(page, 3)).toHaveAttribute("data-steps", steps ?? "");
 });
 
 test("the agent's environment holds no service secrets", async ({ page, service }) => {
@@ -46,12 +46,12 @@ test("the agent's environment holds no service secrets", async ({ page, service 
 
 test("a mention from someone without write access gets no reply", async ({ page, service }) => {
   await send(service, issueOpened(5, "Drive-by", "@chaudiere-bot do my homework", stranger));
-  await threads(page, service);
-  await expect(thread(page, 5)).toContainText("Drive-by");
-  await expect(task(page, 5)).toHaveCount(0);
+  await issues(page, service);
+  await expect(issue(page, 5)).toContainText("Drive-by");
+  await expect(thread(page, 5)).toHaveCount(0);
 });
 
-test("the proxy refuses a task's token once the task has stopped running", async ({ page, service }) => {
+test("the proxy refuses a thread's token once the thread has stopped running", async ({ page, service }) => {
   await send(service, issueOpened(6, "Token", `@chaudiere-bot hi${asks}`));
   await waitForState(page, service, 6, "waiting_on_user");
   const calls = service.upstream.length;

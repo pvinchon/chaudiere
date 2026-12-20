@@ -5,7 +5,7 @@ pub mod github_webhook;
 mod health;
 
 pub use change::{
-    Change, CiResult, CommentSnapshot, Merged, Post, ThreadKind, ThreadSnapshot, mentions,
+    Change, CiResult, CommentSnapshot, IssueKind, IssueSnapshot, Merged, Post, mentions,
 };
 pub use fake::{Fake, FakePull};
 pub use github::GitHub;

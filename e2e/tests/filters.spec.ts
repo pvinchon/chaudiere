@@ -3,9 +3,9 @@ import { merge, pulls } from "../support/fake-host.ts";
 import { issueClosed, issueOpened, pullRequestMerged } from "../support/github-payloads.ts";
 import { healthyRepo, seedRepo } from "../support/fake-host.ts";
 import { startService } from "../support/service.ts";
-import { script, send, task, thread, waitForState } from "../support/tasks.ts";
+import { script, send, thread, issue, waitForState } from "../support/threads.ts";
 
-test("each quick filter shows exactly the threads whose task is in that state, and every task keeps its history", async ({
+test("each quick filter shows exactly the issues whose thread is in that state, and every thread keeps its history", async ({
   page,
 }) => {
   const service = await startService({ env: { WORKERS: "8", POLL_MS: "100" } });
@@ -51,22 +51,22 @@ test("each quick filter shows exactly the threads whose task is in that state, a
       done: [8],
     };
     for (const [filter, numbers] of Object.entries(expected)) {
-      await page.goto(`${service.url}/threads`);
+      await page.goto(`${service.url}/issues`);
       await page.locator(`[data-filter="${filter}"]`).click();
       await expect(page.locator(`[data-filter="${filter}"]`)).toHaveAttribute("aria-current", "page");
-      const issueThreads = page.locator('[data-thread^="acme/app#"]').filter({ has: page.locator("[data-task]") });
-      await expect(issueThreads).toHaveCount(numbers.length);
-      for (const number of numbers) await expect(thread(page, number)).toHaveCount(1);
+      const issueIssues = page.locator('[data-issue^="acme/app#"]').filter({ has: page.locator("[data-thread]") });
+      await expect(issueIssues).toHaveCount(numbers.length);
+      for (const number of numbers) await expect(issue(page, number)).toHaveCount(1);
     }
 
     await page.locator('[data-filter="all"]').click();
-    for (const number of [1, 2, 3, 4, 5, 6, 7, 8]) await expect(task(page, number)).toHaveCount(1);
-    const history = await thread(page, 7).locator("[data-history]").evaluateAll((items) =>
+    for (const number of [1, 2, 3, 4, 5, 6, 7, 8]) await expect(thread(page, number)).toHaveCount(1);
+    const history = await issue(page, 7).locator("[data-history]").evaluateAll((items) =>
       items.map((item) => item.getAttribute("data-history")),
     );
     expect(history).toEqual(["queued", "cancelled"]);
     expect(
-      await thread(page, 8).locator("[data-history]").evaluateAll((items) => items.map((item) => item.getAttribute("data-history"))),
+      await issue(page, 8).locator("[data-history]").evaluateAll((items) => items.map((item) => item.getAttribute("data-history"))),
     ).toEqual(["queued", "waiting_on_user", "done"]);
   } finally {
     await service.stop();

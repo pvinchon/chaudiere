@@ -3,7 +3,7 @@ import { expect, test } from "../support/fixtures.ts";
 import { healthyRepo, seedRepo } from "../support/fake-host.ts";
 import { issueComment, issueOpened } from "../support/github-payloads.ts";
 import { startService } from "../support/service.ts";
-import { script, send, waitForState } from "../support/tasks.ts";
+import { script, send, waitForState } from "../support/threads.ts";
 
 const metric = async (page: Page, scope: string, name: string, attribute = "data-ms") =>
   Number(await page.locator(`[data-metrics="${scope}"] [data-metric="${name}"]`).getAttribute(attribute));

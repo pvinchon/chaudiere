@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use database::{StateChange, Step, Task, TaskState};
+use database::{StateChange, Step, Thread, ThreadState};
 use jiff::Timestamp;
 use topcoat::{
     Result,
@@ -42,8 +42,8 @@ fn split(changes: &[&StateChange], steps: &[&Step], now: Timestamp) -> Split {
         let end = changes.get(at + 1).map_or(now, |next| next.at);
         let spent = ms(change.at, end);
         match change.state {
-            TaskState::Queued => split.queued += spent,
-            TaskState::WaitingOnUser | TaskState::Blocked | TaskState::BlockedByScreener => {
+            ThreadState::Queued => split.queued += spent,
+            ThreadState::WaitingOnUser | ThreadState::Blocked | ThreadState::BlockedByScreener => {
                 split.waiting += spent
             }
             _ => {}
@@ -75,7 +75,7 @@ fn shown(ms: i64) -> String {
 #[page("/metrics")]
 async fn metrics(cx: &Cx) -> Result<impl View> {
     let mut db = crate::db(cx);
-    let tasks = Task::all().exec(&mut db).await?;
+    let threads = Thread::all().exec(&mut db).await?;
     let mut changes = StateChange::all().exec(&mut db).await?;
     changes.sort_by_key(|change| change.id);
     let mut steps = Step::all().exec(&mut db).await?;
@@ -83,12 +83,15 @@ async fn metrics(cx: &Cx) -> Result<impl View> {
     let now = Timestamp::now();
     let mut overall = Split::default();
     let mut rows = Vec::new();
-    for task in &tasks {
-        let mine: Vec<&StateChange> = changes.iter().filter(|c| c.task_id == task.id).collect();
-        let ran: Vec<&Step> = steps.iter().filter(|s| s.task_id == task.id).collect();
+    for thread in &threads {
+        let mine: Vec<&StateChange> = changes
+            .iter()
+            .filter(|c| c.thread_id == thread.id)
+            .collect();
+        let ran: Vec<&Step> = steps.iter().filter(|s| s.thread_id == thread.id).collect();
         let split = split(&mine, &ran, now);
         overall.add(&split);
-        rows.push((task.thread_id.clone(), split));
+        rows.push((thread.issue_id.clone(), split));
     }
     rows.insert(0, ("overall".to_owned(), overall));
     Ok(view! {

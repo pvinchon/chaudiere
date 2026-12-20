@@ -1,16 +1,16 @@
 use crate::Repo;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ThreadKind {
+pub enum IssueKind {
     Issue,
     PullRequest,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ThreadSnapshot {
+pub struct IssueSnapshot {
     pub repo: Repo,
     pub number: u64,
-    pub kind: ThreadKind,
+    pub kind: IssueKind,
     pub title: String,
     pub body: String,
     pub open: bool,
@@ -18,7 +18,7 @@ pub struct ThreadSnapshot {
     pub url: String,
 }
 
-impl ThreadSnapshot {
+impl IssueSnapshot {
     pub fn id(&self) -> String {
         format!("{}#{}", self.repo.full_name(), self.number)
     }
@@ -55,27 +55,27 @@ pub struct Merged {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
-    Thread {
-        thread: ThreadSnapshot,
+    Issue {
+        issue: IssueSnapshot,
         opened: Option<Post>,
     },
     Comment {
-        thread: ThreadSnapshot,
+        issue: IssueSnapshot,
         comment: CommentSnapshot,
         created: Option<Post>,
     },
 }
 
 impl Change {
-    pub fn thread(&self) -> &ThreadSnapshot {
+    pub fn issue(&self) -> &IssueSnapshot {
         match self {
-            Change::Thread { thread, .. } | Change::Comment { thread, .. } => thread,
+            Change::Issue { issue, .. } | Change::Comment { issue, .. } => issue,
         }
     }
 
     pub fn new_post(&self) -> Option<&Post> {
         match self {
-            Change::Thread { opened, .. } => opened.as_ref(),
+            Change::Issue { opened, .. } => opened.as_ref(),
             Change::Comment { created, .. } => created.as_ref(),
         }
     }

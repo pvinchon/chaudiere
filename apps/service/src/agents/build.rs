@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use database::{Task, TaskState, Thread, ThreadKind};
+use database::{Issue, IssueKind, Thread, ThreadState};
 use jiff::Timestamp;
 use serde::Deserialize;
 
@@ -55,9 +55,9 @@ fn title_of(agent: &str) -> &'static str {
 }
 
 impl Agents {
-    pub(super) fn place(&self, thread: &Thread) -> PathBuf {
+    pub(super) fn place(&self, issue: &Issue) -> PathBuf {
         self.data
-            .join(thread.id.replace(|c: char| !c.is_ascii_alphanumeric(), "-"))
+            .join(issue.id.replace(|c: char| !c.is_ascii_alphanumeric(), "-"))
     }
 
     async fn git(&self, dir: &Path, args: &[&str]) -> anyhow::Result<String> {
@@ -82,15 +82,15 @@ impl Agents {
     }
 
     async fn checkout(&self, context: &Work<'_>) -> anyhow::Result<Checkout> {
-        let work = self.place(context.thread).join("work");
+        let work = self.place(context.issue).join("work");
         let base = self.code_host.default_branch(&context.repo).await?;
         let branch = context
-            .task
+            .thread
             .branch
             .clone()
-            .unwrap_or_else(|| match context.task.part {
-                0 => format!("chaudiere/{}", context.thread.number),
-                part => format!("chaudiere/{}-{}", context.thread.number, part + 1),
+            .unwrap_or_else(|| match context.thread.part {
+                0 => format!("chaudiere/{}", context.issue.number),
+                part => format!("chaudiere/{}-{}", context.issue.number, part + 1),
             });
         let token = self.code_host.repo_token(&context.repo).await?;
         let url = self.code_host.clone_url(&context.repo, &token).await;
@@ -175,7 +175,7 @@ impl Agents {
     }
 
     pub(super) async fn build(&self, context: &Work<'_>, agent: &str) -> anyhow::Result<()> {
-        let task = context.task;
+        let thread = context.thread;
         let checkout = self.checkout(context).await?;
         let work = &checkout.work;
         let before = self.git(work, &["rev-parse", "HEAD"]).await?;
@@ -184,9 +184,9 @@ impl Agents {
             ..context.clone()
         };
         let feedback = if agent == CI_FIXER {
-            if task.attempts >= self.retry_cap {
+            if thread.attempts >= self.retry_cap {
                 return self
-                    .escalate(context, CI_FIXER, task.attempts, "CI still fails.")
+                    .escalate(context, CI_FIXER, thread.attempts, "CI still fails.")
                     .await;
             }
             let logs = self
@@ -197,7 +197,8 @@ impl Agents {
                 "CI failed on this branch. The failing logs:\n\n```\n{logs}\n```"
             ))
         } else {
-            task.feedback
+            thread
+                .feedback
                 .as_ref()
                 .map(|feedback| format!("Reviewer feedback to address:\n{feedback}"))
         };
@@ -233,9 +234,9 @@ impl Agents {
         }
         if !self.git(work, &["status", "--porcelain"]).await?.is_empty() {
             let message = match agent {
-                TESTER => format!("Add tests for #{}", context.thread.number),
-                CI_FIXER => format!("Fix CI for #{}", context.thread.number),
-                _ => format!("Implement #{}", context.thread.number),
+                TESTER => format!("Add tests for #{}", context.issue.number),
+                CI_FIXER => format!("Fix CI for #{}", context.issue.number),
+                _ => format!("Implement #{}", context.issue.number),
             };
             self.git(work, &["commit", "-q", "-m", &message]).await?;
         }
@@ -252,20 +253,20 @@ impl Agents {
         )
         .await?;
         let mut db = self.db.clone();
-        let update = Task::filter_by_id(task.id)
+        let update = Thread::filter_by_id(thread.id)
             .update()
             .feedback(None)
             .updated_at(Timestamp::now());
         if agent == CI_FIXER {
             update
-                .state(TaskState::WaitingOnUser)
+                .state(ThreadState::WaitingOnUser)
                 .stage(MERGE)
-                .attempts(task.attempts + 1)
+                .attempts(thread.attempts + 1)
                 .exec(&mut db)
                 .await?;
         } else {
             update
-                .state(TaskState::Queued)
+                .state(ThreadState::Queued)
                 .stage(reviewer_of(agent))
                 .exec(&mut db)
                 .await?;
@@ -314,12 +315,12 @@ impl Agents {
                 .await;
         }
         let (state, stage) = if agent == TEST_REVIEWER {
-            (TaskState::Queued, IMPLEMENTER)
+            (ThreadState::Queued, IMPLEMENTER)
         } else {
-            (TaskState::WaitingOnUser, MERGE)
+            (ThreadState::WaitingOnUser, MERGE)
         };
         let mut db = self.db.clone();
-        Task::filter_by_id(context.task.id)
+        Thread::filter_by_id(context.thread.id)
             .update()
             .state(state)
             .stage(stage)
@@ -332,16 +333,16 @@ impl Agents {
     }
 
     async fn reject(&self, context: &Work<'_>, builder: &str, reasons: &str) -> anyhow::Result<()> {
-        let attempts = context.task.attempts + 1;
+        let attempts = context.thread.attempts + 1;
         let mut db = self.db.clone();
-        let update = Task::filter_by_id(context.task.id)
+        let update = Thread::filter_by_id(context.thread.id)
             .update()
             .stage(builder)
             .feedback(Some(reasons.to_owned()))
             .updated_at(Timestamp::now());
         if attempts < self.retry_cap {
             update
-                .state(TaskState::Queued)
+                .state(ThreadState::Queued)
                 .attempts(attempts)
                 .exec(&mut db)
                 .await?;
@@ -360,29 +361,29 @@ impl Agents {
     }
 
     pub(super) async fn plan_next(&self, context: &Work<'_>) -> anyhow::Result<()> {
-        let task = context.task;
+        let thread = context.thread;
         let merged = format!(
             "The pull request for part {} was just merged.",
-            task.part + 1
+            thread.part + 1
         );
         let decision: Decision = self.converse(context, PLANNER, Some(merged)).await?;
-        self.reply(context.thread, &decision.comment).await?;
+        self.reply(context.issue, &decision.comment).await?;
         let mut db = self.db.clone();
         if decision.done {
             self.code_host
-                .close_issue(&context.repo, context.thread.number as u64)
+                .close_issue(&context.repo, context.issue.number as u64)
                 .await?;
-            return self.set(task.id, TaskState::Done, None).await;
+            return self.set(thread.id, ThreadState::Done, None).await;
         }
-        let mut plan = plan_of(task);
+        let mut plan = plan_of(thread);
         if plan.is_empty() {
-            plan.push(context.thread.title.clone());
+            plan.push(context.issue.title.clone());
         }
-        let part = task.part + 1;
+        let part = thread.part + 1;
         if plan.len() <= part as usize {
             plan.push(decision.next.unwrap_or(decision.comment));
         }
-        Task::filter_by_id(task.id)
+        Thread::filter_by_id(thread.id)
             .update()
             .plan(Some(serde_json::to_string(&plan)?))
             .part(part)
@@ -390,7 +391,7 @@ impl Agents {
             .pull(None)
             .attempts(0)
             .feedback(None)
-            .state(TaskState::Queued)
+            .state(ThreadState::Queued)
             .stage(TESTER)
             .updated_at(Timestamp::now())
             .exec(&mut db)
@@ -399,7 +400,7 @@ impl Agents {
     }
 
     pub(super) async fn rebase(&self, context: &Work<'_>) -> anyhow::Result<()> {
-        let task = context.task;
+        let thread = context.thread;
         let checkout = self.checkout(context).await?;
         let work = &checkout.work;
         let base = format!("origin/{}", checkout.base);
@@ -410,10 +411,10 @@ impl Agents {
             .is_ok();
         if clean {
             return self
-                .set(task.id, TaskState::WaitingOnUser, Some(MERGE))
+                .set(thread.id, ThreadState::WaitingOnUser, Some(MERGE))
                 .await;
         }
-        let own = context.thread.kind == ThreadKind::Issue;
+        let own = context.issue.kind == IssueKind::Issue;
         let command = if own {
             format!("git rebase {base}")
         } else {
@@ -459,7 +460,7 @@ impl Agents {
             &format!("**{how} on {}**: {}", checkout.base, built.summary),
         )
         .await?;
-        self.set(task.id, TaskState::WaitingOnUser, Some(MERGE))
+        self.set(thread.id, ThreadState::WaitingOnUser, Some(MERGE))
             .await
     }
 
@@ -471,16 +472,16 @@ impl Agents {
         why: &str,
     ) -> anyhow::Result<()> {
         self.reply(
-            context.thread,
+            context.issue,
             &format!(
                 "I tried {attempts} times and {why}\n\nTell me here how to proceed and I will try again."
             ),
         )
         .await?;
         let mut db = self.db.clone();
-        Task::filter_by_id(context.task.id)
+        Thread::filter_by_id(context.thread.id)
             .update()
-            .state(TaskState::WaitingOnUser)
+            .state(ThreadState::WaitingOnUser)
             .stage(stage)
             .attempts(0)
             .updated_at(Timestamp::now())
@@ -496,19 +497,19 @@ impl Agents {
         line: &str,
     ) -> anyhow::Result<()> {
         let mut db = self.db.clone();
-        let task = Task::get_by_id(&mut db, context.task.id).await?;
-        let pull = match task.pull {
+        let thread = Thread::get_by_id(&mut db, context.thread.id).await?;
+        let pull = match thread.pull {
             Some(pull) => pull,
             None => {
                 self.git(&checkout.work, &["push", "-q", "origin", &checkout.branch])
                     .await?;
-                let plan = plan_of(&task);
+                let plan = plan_of(&thread);
                 let title = match plan.len() {
-                    0 | 1 => context.thread.title.clone(),
+                    0 | 1 => context.issue.title.clone(),
                     parts => format!(
                         "{} (part {} of {parts})",
-                        context.thread.title,
-                        task.part + 1
+                        context.issue.title,
+                        thread.part + 1
                     ),
                 };
                 let opened = self
@@ -520,17 +521,17 @@ impl Agents {
                         &title,
                         &format!(
                             "Part of #{}.\n\nOpened by {}.",
-                            context.thread.number,
+                            context.issue.number,
                             self.bot_login(),
                         ),
                     )
                     .await?;
-                Thread::upsert_by_id(format!("{}#{}", context.thread.repo, opened.number))
-                    .repo(context.thread.repo.clone())
+                Issue::upsert_by_id(format!("{}#{}", context.issue.repo, opened.number))
+                    .repo(context.issue.repo.clone())
                     .number(opened.number as i64)
-                    .kind(ThreadKind::PullRequest)
+                    .kind(IssueKind::PullRequest)
                     .title(title)
-                    .body(format!("Part of #{}.", context.thread.number))
+                    .body(format!("Part of #{}.", context.issue.number))
                     .open(true)
                     .author(self.bot_login())
                     .url(opened.url.clone())
@@ -538,23 +539,23 @@ impl Agents {
                     .updated_at(Timestamp::now())
                     .exec(&mut db)
                     .await?;
-                Task::filter_by_id(task.id)
+                Thread::filter_by_id(thread.id)
                     .update()
                     .branch(Some(checkout.branch.clone()))
                     .pull(Some(opened.number as i64))
                     .exec(&mut db)
                     .await?;
                 self.reply(
-                    context.thread,
+                    context.issue,
                     &format!("I opened {} to work on this.", opened.url),
                 )
                 .await?;
                 opened.number as i64
             }
         };
-        let pull_thread =
-            Thread::get_by_id(&mut db, &format!("{}#{pull}", context.thread.repo)).await?;
-        self.reply(&pull_thread, line).await
+        let pull_issue =
+            Issue::get_by_id(&mut db, &format!("{}#{pull}", context.issue.repo)).await?;
+        self.reply(&pull_issue, line).await
     }
 
     async fn blocked(
@@ -576,7 +577,8 @@ impl Agents {
         comment.push_str(
             "\n\nTo fix it, sort out the above in the repo, then mention me here and I will try again.",
         );
-        self.reply(context.thread, &comment).await?;
-        self.set(context.task.id, TaskState::Blocked, None).await
+        self.reply(context.issue, &comment).await?;
+        self.set(context.thread.id, ThreadState::Blocked, None)
+            .await
     }
 }

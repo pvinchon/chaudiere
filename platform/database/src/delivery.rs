@@ -1,7 +1,8 @@
 use jiff::Timestamp;
 
 #[derive(Debug, toasty::Model)]
-pub struct Event {
+#[table = "deliveries"]
+pub struct Delivery {
     #[key]
     pub delivery_id: String,
 

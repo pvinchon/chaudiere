@@ -49,3 +49,8 @@ snapshot_name = "0008_snapshot.toml"
 id = 6284712552860268327
 name = "0009_state_changes.sql"
 snapshot_name = "0009_snapshot.toml"
+
+[[migrations]]
+id = 6120164227766715308
+name = "0010_threads_issues_and_deliveries.sql"
+snapshot_name = "0010_snapshot.toml"

@@ -6,7 +6,7 @@ pub struct Comment {
     pub id: String,
 
     #[index]
-    pub thread_id: String,
+    pub issue_id: String,
 
     pub author: String,
 

@@ -1,5 +1,5 @@
-use codehost::{Change, CiResult, CommentSnapshot, Merged, ThreadSnapshot, mentions};
-use database::{Comment, Db, Event, Task, TaskState, Thread, ThreadKind};
+use codehost::{Change, CiResult, CommentSnapshot, IssueSnapshot, Merged, mentions};
+use database::{Comment, Db, Delivery, Issue, IssueKind, Thread, ThreadState};
 use jiff::Timestamp;
 use toasty::Executor;
 
@@ -15,30 +15,30 @@ pub struct Incoming {
     pub writer: bool,
 }
 
-fn kind(kind: codehost::ThreadKind) -> ThreadKind {
+fn kind(kind: codehost::IssueKind) -> IssueKind {
     match kind {
-        codehost::ThreadKind::Issue => ThreadKind::Issue,
-        codehost::ThreadKind::PullRequest => ThreadKind::PullRequest,
+        codehost::IssueKind::Issue => IssueKind::Issue,
+        codehost::IssueKind::PullRequest => IssueKind::PullRequest,
     }
 }
 
-async fn store_thread(
+async fn store_issue(
     db: &mut impl Executor,
     bot: &str,
-    thread: &ThreadSnapshot,
+    issue: &IssueSnapshot,
 ) -> toasty::Result<()> {
-    let known = Thread::filter_by_id(thread.id()).first().exec(db).await?;
-    let screened = thread.author == bot
-        || known.is_some_and(|known| known.screened && known.body == thread.body);
-    Thread::upsert_by_id(thread.id())
-        .repo(thread.repo.full_name())
-        .number(thread.number as i64)
-        .kind(kind(thread.kind))
-        .title(thread.title.clone())
-        .body(thread.body.clone())
-        .open(thread.open)
-        .author(thread.author.clone())
-        .url(thread.url.clone())
+    let known = Issue::filter_by_id(issue.id()).first().exec(db).await?;
+    let screened = issue.author == bot
+        || known.is_some_and(|known| known.screened && known.body == issue.body);
+    Issue::upsert_by_id(issue.id())
+        .repo(issue.repo.full_name())
+        .number(issue.number as i64)
+        .kind(kind(issue.kind))
+        .title(issue.title.clone())
+        .body(issue.body.clone())
+        .open(issue.open)
+        .author(issue.author.clone())
+        .url(issue.url.clone())
         .screened(screened)
         .updated_at(Timestamp::now())
         .exec(db)
@@ -49,7 +49,7 @@ async fn store_thread(
 async fn store_comment(
     db: &mut impl Executor,
     bot: &str,
-    thread: &ThreadSnapshot,
+    issue: &IssueSnapshot,
     comment: &CommentSnapshot,
 ) -> toasty::Result<()> {
     let known = Comment::filter_by_id(comment.id.clone())
@@ -62,7 +62,7 @@ async fn store_comment(
     let screened = comment.author == bot
         || known.is_some_and(|known| known.screened && known.body == comment.body);
     Comment::upsert_by_id(comment.id.clone())
-        .thread_id(thread.id())
+        .issue_id(issue.id())
         .author(comment.author.clone())
         .body(comment.body.clone())
         .url(comment.url.clone())
@@ -88,14 +88,14 @@ pub async fn incoming(
     }
     let mention = mentions(&post.body, &agents.bot);
     let mut db = agents.db.clone();
-    let has_task = task_of(&mut db, change.thread()).await?.is_some();
-    if !mention && !has_task {
+    let has_thread = thread_of(&mut db, change.issue()).await?.is_some();
+    if !mention && !has_thread {
         return Ok(None);
     }
     let writer = post.can_write
         || agents
             .code_host
-            .can_write(&change.thread().repo, &post.author)
+            .can_write(&change.issue().repo, &post.author)
             .await?;
     Ok(Some(Incoming { mention, writer }))
 }
@@ -105,15 +105,15 @@ async fn queue_rebases(
     prefix: &str,
     except: Option<i64>,
 ) -> toasty::Result<()> {
-    for task in Task::all().exec(db).await? {
-        if task.thread_id.starts_with(prefix)
-            && Some(task.id) != except
-            && task.state == TaskState::WaitingOnUser
-            && task.stage == agents::MERGE
+    for thread in Thread::all().exec(db).await? {
+        if thread.issue_id.starts_with(prefix)
+            && Some(thread.id) != except
+            && thread.state == ThreadState::WaitingOnUser
+            && thread.stage == agents::MERGE
         {
-            Task::filter_by_id(task.id)
+            Thread::filter_by_id(thread.id)
                 .update()
-                .state(TaskState::Queued)
+                .state(ThreadState::Queued)
                 .stage(agents::REBASER)
                 .updated_at(Timestamp::now())
                 .exec(db)
@@ -123,29 +123,32 @@ async fn queue_rebases(
     Ok(())
 }
 
-async fn task_of(db: &mut impl Executor, thread: &ThreadSnapshot) -> toasty::Result<Option<Task>> {
-    if let Some(task) = Task::filter_by_thread_id(thread.id())
+async fn thread_of(
+    db: &mut impl Executor,
+    issue: &IssueSnapshot,
+) -> toasty::Result<Option<Thread>> {
+    if let Some(thread) = Thread::filter_by_issue_id(issue.id())
         .first()
         .exec(db)
         .await?
     {
-        return Ok(Some(task));
+        return Ok(Some(thread));
     }
-    if thread.kind != codehost::ThreadKind::PullRequest {
+    if issue.kind != codehost::IssueKind::PullRequest {
         return Ok(None);
     }
-    let prefix = format!("{}#", thread.repo.full_name());
-    Ok(Task::filter_by_pull(Some(thread.number as i64))
+    let prefix = format!("{}#", issue.repo.full_name());
+    Ok(Thread::filter_by_pull(Some(issue.number as i64))
         .exec(db)
         .await?
         .into_iter()
-        .find(|task| task.thread_id.starts_with(&prefix)))
+        .find(|thread| thread.issue_id.starts_with(&prefix)))
 }
 
 pub async fn receive_ci(db: &Db, delivery_id: &str, ci: CiResult) -> toasty::Result<Receipt> {
     let mut db = db.clone();
     let mut tx = db.transaction().await?;
-    let recorded = Event::upsert_by_delivery_id(delivery_id.to_owned())
+    let recorded = Delivery::upsert_by_delivery_id(delivery_id.to_owned())
         .kind("check_suite".to_owned())
         .received_at(Timestamp::now())
         .or_ignore()
@@ -156,25 +159,25 @@ pub async fn receive_ci(db: &Db, delivery_id: &str, ci: CiResult) -> toasty::Res
         return Ok(Receipt::Duplicate);
     }
     let prefix = format!("{}#", ci.repo.full_name());
-    let task = Task::filter_by_branch(Some(ci.branch))
+    let thread = Thread::filter_by_branch(Some(ci.branch))
         .exec(&mut tx)
         .await?
         .into_iter()
-        .find(|task| task.thread_id.starts_with(&prefix));
-    if task.is_none() {
+        .find(|thread| thread.issue_id.starts_with(&prefix));
+    if thread.is_none() {
         queue_rebases(&mut tx, &prefix, None).await?;
     }
-    if let Some(task) =
-        task.filter(|task| task.state == TaskState::WaitingOnUser && task.stage == agents::MERGE)
-    {
-        let update = Task::filter_by_id(task.id)
+    if let Some(thread) = thread.filter(|thread| {
+        thread.state == ThreadState::WaitingOnUser && thread.stage == agents::MERGE
+    }) {
+        let update = Thread::filter_by_id(thread.id)
             .update()
             .updated_at(Timestamp::now());
         if ci.passed {
             update.attempts(0).exec(&mut tx).await?;
         } else {
             update
-                .state(TaskState::Queued)
+                .state(ThreadState::Queued)
                 .stage(agents::CI_FIXER)
                 .exec(&mut tx)
                 .await?;
@@ -195,7 +198,7 @@ pub async fn receive(
 ) -> toasty::Result<Receipt> {
     let mut db = db.clone();
     let mut tx = db.transaction().await?;
-    let recorded = Event::upsert_by_delivery_id(delivery_id.to_owned())
+    let recorded = Delivery::upsert_by_delivery_id(delivery_id.to_owned())
         .kind(event.to_owned())
         .received_at(Timestamp::now())
         .or_ignore()
@@ -209,44 +212,41 @@ pub async fn receive(
         tx.commit().await?;
         return Ok(Receipt::Stored);
     };
-    let was_open = Thread::filter_by_id(change.thread().id())
+    let was_open = Issue::filter_by_id(change.issue().id())
         .first()
         .exec(&mut tx)
         .await?
-        .is_some_and(|thread| thread.open);
-    store_thread(&mut tx, bot, change.thread()).await?;
+        .is_some_and(|issue| issue.open);
+    store_issue(&mut tx, bot, change.issue()).await?;
     if was_open
-        && !change.thread().open
+        && !change.issue().open
         && merged.is_none()
-        && let Some(task) = task_of(&mut tx, change.thread()).await?
-        && !matches!(task.state, TaskState::Done | TaskState::Cancelled)
+        && let Some(thread) = thread_of(&mut tx, change.issue()).await?
+        && !matches!(thread.state, ThreadState::Done | ThreadState::Cancelled)
     {
-        Task::filter_by_id(task.id)
+        Thread::filter_by_id(thread.id)
             .update()
-            .state(TaskState::Cancelled)
+            .state(ThreadState::Cancelled)
             .error(Some(format!(
                 "Cancelled because #{} was closed.",
-                change.thread().number
+                change.issue().number
             )))
             .updated_at(Timestamp::now())
             .exec(&mut tx)
             .await?;
     }
-    if let Change::Comment {
-        thread, comment, ..
-    } = &change
-    {
-        store_comment(&mut tx, bot, thread, comment).await?;
+    if let Change::Comment { issue, comment, .. } = &change {
+        store_comment(&mut tx, bot, issue, comment).await?;
     }
     if let Some(incoming) = incoming.filter(|incoming| incoming.writer) {
-        let thread_id = change.thread().id();
-        let task = task_of(&mut tx, change.thread()).await?;
+        let issue_id = change.issue().id();
+        let thread = thread_of(&mut tx, change.issue()).await?;
         let now = Timestamp::now();
-        match task {
+        match thread {
             None if incoming.mention => {
-                Task::create()
-                    .thread_id(thread_id)
-                    .state(TaskState::Queued)
+                Thread::create()
+                    .issue_id(issue_id)
+                    .state(ThreadState::Queued)
                     .stage(agents::INTERVIEWER)
                     .attempts(0)
                     .part(0)
@@ -256,46 +256,48 @@ pub async fn receive(
                     .exec(&mut tx)
                     .await?;
             }
-            Some(task)
+            Some(thread)
                 if incoming.mention
-                    && task.state == TaskState::WaitingOnUser
-                    && task.stage == agents::MERGE =>
+                    && thread.state == ThreadState::WaitingOnUser
+                    && thread.stage == agents::MERGE =>
             {
-                Task::filter_by_id(task.id)
+                Thread::filter_by_id(thread.id)
                     .update()
-                    .state(TaskState::Queued)
+                    .state(ThreadState::Queued)
                     .stage(agents::INTERVIEWER)
                     .updated_at(now)
                     .exec(&mut tx)
                     .await?;
             }
-            Some(task) if task.state == TaskState::WaitingOnUser && task.stage != agents::MERGE => {
-                Task::filter_by_id(task.id)
+            Some(thread)
+                if thread.state == ThreadState::WaitingOnUser && thread.stage != agents::MERGE =>
+            {
+                Thread::filter_by_id(thread.id)
                     .update()
-                    .state(TaskState::Queued)
+                    .state(ThreadState::Queued)
                     .updated_at(now)
                     .exec(&mut tx)
                     .await?;
             }
-            Some(task)
+            Some(thread)
                 if incoming.mention
-                    && matches!(task.state, TaskState::Done | TaskState::Cancelled) =>
+                    && matches!(thread.state, ThreadState::Done | ThreadState::Cancelled) =>
             {
-                Task::filter_by_id(task.id)
+                Thread::filter_by_id(thread.id)
                     .update()
-                    .state(TaskState::Queued)
+                    .state(ThreadState::Queued)
                     .stage(agents::INTERVIEWER)
                     .updated_at(now)
                     .exec(&mut tx)
                     .await?;
             }
-            Some(task)
+            Some(thread)
                 if incoming.mention
-                    && matches!(task.state, TaskState::Blocked | TaskState::Crashed) =>
+                    && matches!(thread.state, ThreadState::Blocked | ThreadState::Crashed) =>
             {
-                Task::filter_by_id(task.id)
+                Thread::filter_by_id(thread.id)
                     .update()
-                    .state(TaskState::Queued)
+                    .state(ThreadState::Queued)
                     .error(None)
                     .updated_at(now)
                     .exec(&mut tx)
@@ -306,22 +308,22 @@ pub async fn receive(
     }
     if let Some(merged) = merged {
         let prefix = format!("{}#", merged.repo.full_name());
-        let task = Task::filter_by_branch(Some(merged.branch))
+        let thread = Thread::filter_by_branch(Some(merged.branch))
             .exec(&mut tx)
             .await?
             .into_iter()
-            .find(|task| task.thread_id.starts_with(&prefix));
-        queue_rebases(&mut tx, &prefix, task.as_ref().map(|task| task.id)).await?;
-        if let Some(task) = task {
-            let on_their_pull = task.thread_id == format!("{prefix}{}", merged.number);
-            let update = Task::filter_by_id(task.id)
+            .find(|thread| thread.issue_id.starts_with(&prefix));
+        queue_rebases(&mut tx, &prefix, thread.as_ref().map(|thread| thread.id)).await?;
+        if let Some(thread) = thread {
+            let on_their_pull = thread.issue_id == format!("{prefix}{}", merged.number);
+            let update = Thread::filter_by_id(thread.id)
                 .update()
                 .updated_at(Timestamp::now());
             if on_their_pull {
-                update.state(TaskState::Done).exec(&mut tx).await?;
+                update.state(ThreadState::Done).exec(&mut tx).await?;
             } else {
                 update
-                    .state(TaskState::Queued)
+                    .state(ThreadState::Queued)
                     .stage(agents::PLANNER)
                     .exec(&mut tx)
                     .await?;

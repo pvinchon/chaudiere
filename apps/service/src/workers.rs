@@ -1,4 +1,4 @@
-use database::{Instance, Task, TaskState, Thread};
+use database::{Instance, Issue, Thread, ThreadState};
 use jiff::Timestamp;
 use topcoat::{
     Result,
@@ -10,9 +10,9 @@ use topcoat::{
 use crate::agents::Agents;
 
 struct Busy {
-    task: i64,
-    thread: String,
-    thread_url: String,
+    thread: i64,
+    issue: String,
+    issue_url: String,
     pull_url: String,
 }
 
@@ -28,37 +28,37 @@ async fn workers(cx: &Cx) -> Result<impl View> {
         .filter(|instance| instance.seen_at > alive_since)
         .collect();
     instances.sort_by(|a, b| a.id.cmp(&b.id));
-    let mut tasks = Task::all().exec(&mut db).await?;
-    tasks.sort_by_key(|task| task.updated_at);
-    let threads = Thread::all().exec(&mut db).await?;
+    let mut threads = Thread::all().exec(&mut db).await?;
+    threads.sort_by_key(|thread| thread.updated_at);
+    let issues = Issue::all().exec(&mut db).await?;
     let url = |id: &str| {
-        threads
+        issues
             .iter()
-            .find(|thread| thread.id == id)
-            .map(|thread| thread.url.clone())
+            .find(|issue| issue.id == id)
+            .map(|issue| issue.url.clone())
             .unwrap_or_default()
     };
     let rows: Vec<(String, i64, Vec<Busy>)> = instances
         .iter()
         .map(|instance| {
-            let running = tasks
+            let running = threads
                 .iter()
-                .filter(|task| {
-                    task.state == TaskState::Running
-                        && task.lease_owner.as_deref() == Some(instance.id.as_str())
+                .filter(|thread| {
+                    thread.state == ThreadState::Running
+                        && thread.lease_owner.as_deref() == Some(instance.id.as_str())
                 })
-                .map(|task| {
-                    let pull = task
+                .map(|thread| {
+                    let pull = thread
                         .pull
                         .and_then(|pull| {
-                            let repo = task.thread_id.rsplit_once('#')?.0;
+                            let repo = thread.issue_id.rsplit_once('#')?.0;
                             Some(url(&format!("{repo}#{pull}")))
                         })
                         .unwrap_or_default();
                     Busy {
-                        task: task.id,
-                        thread: task.thread_id.clone(),
-                        thread_url: url(&task.thread_id),
+                        thread: thread.id,
+                        issue: thread.issue_id.clone(),
+                        issue_url: url(&thread.issue_id),
                         pull_url: pull,
                     }
                 })
@@ -66,10 +66,10 @@ async fn workers(cx: &Cx) -> Result<impl View> {
             (instance.id.clone(), instance.workers, running)
         })
         .collect();
-    let queued: Vec<(i64, String, String)> = tasks
+    let queued: Vec<(i64, String, String)> = threads
         .iter()
-        .filter(|task| task.state == TaskState::Queued)
-        .map(|task| (task.id, task.thread_id.clone(), url(&task.thread_id)))
+        .filter(|thread| thread.state == ThreadState::Queued)
+        .map(|thread| (thread.id, thread.issue_id.clone(), url(&thread.issue_id)))
         .collect();
     Ok(view! {
         <main class="mx-auto max-w-4xl px-6 py-10">
@@ -79,9 +79,9 @@ async fn workers(cx: &Cx) -> Result<impl View> {
                     <h2 class="font-medium">(&instance)</h2>
                     <ul class="mt-2 space-y-1 text-sm">
                         for busy in &running {
-                            <li data-worker=(busy.task) data-thread=(&busy.thread)>
-                                <a class="underline" href=(&busy.thread_url)>
-                                    (&busy.thread)
+                            <li data-worker=(busy.thread) data-issue=(&busy.issue)>
+                                <a class="underline" href=(&busy.issue_url)>
+                                    (&busy.issue)
                                 </a>
                                 if !busy.pull_url.is_empty() {
                                     ", "
@@ -98,9 +98,9 @@ async fn workers(cx: &Cx) -> Result<impl View> {
             <section class="mt-6">
                 <h2 class="font-medium">"Queued"</h2>
                 <ul class="mt-2 space-y-1 text-sm">
-                    for (task, thread, thread_url) in &queued {
-                        <li data-queued=(*task) data-thread=(thread)>
-                            <a class="underline" href=(thread_url)>(thread)</a>
+                    for (thread, issue, issue_url) in &queued {
+                        <li data-queued=(*thread) data-issue=(issue)>
+                            <a class="underline" href=(issue_url)>(issue)</a>
                         </li>
                     }
                 </ul>
