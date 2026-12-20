@@ -67,17 +67,6 @@ impl Pool {
     }
 }
 
-#[derive(Debug)]
-pub struct OutOfTokens(String);
-
-impl std::fmt::Display for OutOfTokens {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "out of tokens: {}", self.0)
-    }
-}
-
-impl std::error::Error for OutOfTokens {}
-
 fn out_of_tokens(result: &str) -> bool {
     let result = result.to_lowercase();
     [
@@ -240,7 +229,7 @@ impl Agents {
         format!("{}[bot]", self.bot)
     }
 
-    pub async fn kick(&self, _task: i64) {
+    pub fn kick(&self) {
         self.pool.wake.notify_one();
     }
 
@@ -352,7 +341,7 @@ impl Agents {
 
     async fn crash(&self, task: i64, error: anyhow::Error) {
         let mut db = self.db.clone();
-        let tokens = error.downcast_ref::<OutOfTokens>().is_some();
+        let tokens = out_of_tokens(&format!("{error:#}"));
         let (state, comment) = if tokens {
             (
                 TaskState::OutOfTokens,
@@ -722,9 +711,6 @@ impl Agents {
                 .updated_at(Timestamp::now())
                 .exec(&mut db)
                 .await?;
-        }
-        if output.is_error && out_of_tokens(&output.result) {
-            return Err(OutOfTokens(output.result).into());
         }
         if output.is_error {
             bail!("the agent failed: {}", output.result);

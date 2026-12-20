@@ -148,6 +148,12 @@ impl Agents {
             .is_ok()
     }
 
+    async fn ancestor(&self, work: &Path, older: &str, newer: &str) -> bool {
+        self.git(work, &["merge-base", "--is-ancestor", older, newer])
+            .await
+            .is_ok()
+    }
+
     async fn test_files(&self, checkout: &Checkout) -> anyhow::Result<Vec<String>> {
         let range = format!("origin/{}..HEAD", checkout.base);
         Ok(self
@@ -455,12 +461,6 @@ impl Agents {
         .await?;
         self.set(task.id, TaskState::WaitingOnUser, Some(MERGE))
             .await
-    }
-
-    async fn ancestor(&self, work: &Path, older: &str, newer: &str) -> bool {
-        self.git(work, &["merge-base", "--is-ancestor", older, newer])
-            .await
-            .is_ok()
     }
 
     async fn escalate(

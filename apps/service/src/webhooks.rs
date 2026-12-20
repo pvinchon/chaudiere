@@ -56,10 +56,8 @@ async fn github(cx: &Cx, body: Bytes) -> Result<&'static str> {
         }
     };
     match receipt {
-        Receipt::Stored { kick } => {
-            for task in kick {
-                agents.kick(task).await;
-            }
+        Receipt::Stored => {
+            agents.kick();
             Ok("stored")
         }
         Receipt::Duplicate => Ok("duplicate"),

@@ -87,6 +87,6 @@ async fn act(cx: &Cx) -> Result<()> {
         .reply(&thread, comment)
         .await
         .map_err(topcoat::Error::from_anyhow)?;
-    agents.kick(id).await;
+    agents.kick();
     Err(see_other("/threads").into())
 }

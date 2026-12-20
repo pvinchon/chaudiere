@@ -9,14 +9,6 @@ async function workers(page: Page, service: Service) {
   await page.goto(`${service.url}/workers`);
 }
 
-async function runningOn(page: Page, service: Service, number: number, stage?: string) {
-  await expect(async () => {
-    await threads(page, service);
-    await expect(task(page, number)).toHaveAttribute("data-state", "running", { timeout: 500 });
-    if (stage) await expect(task(page, number)).toHaveAttribute("data-stage", stage, { timeout: 500 });
-  }).toPass({ timeout: 15_000 });
-}
-
 const instance = (lease: number) => ({ POLL_MS: "200", LEASE_SECONDS: String(lease) });
 
 async function busyFirst(page: Page, lease: number) {
@@ -24,7 +16,7 @@ async function busyFirst(page: Page, lease: number) {
   await seedRepo(first, healthyRepo);
   const slow = script({ slow: { implementer: { port: first.port, ms: 30_000 } } });
   await send(first, issueOpened(1, "Feature", `@chaudiere-bot add it${slow}`));
-  await runningOn(page, first, 1, "implementer");
+  await waitForState(page, first, 1, "running", "implementer");
   const second = await startService({ join: first, env: instance(lease) });
   return { first, second };
 }
@@ -40,7 +32,7 @@ test.describe("with one worker", () => {
     try {
       await seedRepo(service, healthyRepo);
       await send(service, issueOpened(1, "First", `@chaudiere-bot first${script({ delay: 1000 })}`));
-      await runningOn(page, service, 1);
+      await waitForState(page, service, 1, "running");
       await send(service, issueOpened(2, "Second", "@chaudiere-bot second"));
 
       await workers(page, service);
