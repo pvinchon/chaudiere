@@ -82,6 +82,14 @@ async fn act(cx: &Cx) -> Result<()> {
     } else {
         update.exec(&mut db).await?;
     }
+    database::record(
+        &mut db,
+        thread.id,
+        "admin",
+        &format!("{action} from the dashboard"),
+        None,
+    )
+    .await?;
     let issue = Issue::get_by_id(&mut db, &thread.issue_id).await?;
     agents
         .reply(&issue, comment)

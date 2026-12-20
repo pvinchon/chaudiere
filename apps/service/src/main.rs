@@ -7,6 +7,7 @@ mod issues;
 mod metrics;
 mod proxy;
 mod repos;
+mod timeline;
 mod webhooks;
 mod workers;
 
@@ -64,6 +65,8 @@ async fn main() {
             .ok()
             .and_then(|cap| cap.parse().ok())
             .unwrap_or(3),
+        dashboard_url: std::env::var("DASHBOARD_URL")
+            .unwrap_or_else(|_| format!("http://localhost:{port}")),
     };
     let secret = webhooks::WebhookSecret(required("GITHUB_WEBHOOK_SECRET"));
     tokio::spawn(topcoat::serve(

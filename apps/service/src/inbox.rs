@@ -165,7 +165,7 @@ pub async fn receive_ci(db: &Db, delivery_id: &str, ci: CiResult) -> toasty::Res
         return Ok(Receipt::Duplicate);
     }
     let prefix = format!("{}#", ci.repo.full_name());
-    let thread = Thread::filter_by_branch(Some(ci.branch))
+    let thread = Thread::filter_by_branch(Some(ci.branch.clone()))
         .exec(&mut tx)
         .await?
         .into_iter()
@@ -180,6 +180,15 @@ pub async fn receive_ci(db: &Db, delivery_id: &str, ci: CiResult) -> toasty::Res
             .ci_passed(Some(ci.passed))
             .exec(&mut tx)
             .await?;
+        let what = if ci.passed { "CI passed" } else { "CI failed" };
+        database::record(
+            &mut tx,
+            thread.id,
+            "CI",
+            &format!("{what} on {}", ci.branch),
+            Some(ci.sha.clone()).filter(|sha| !sha.is_empty()),
+        )
+        .await?;
     }
     if let Some(thread) = thread.filter(|thread| {
         thread.state == ThreadState::WaitingOnUser && thread.stage == agents::MERGE

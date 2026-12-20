@@ -38,6 +38,7 @@ pub struct Agents {
     pub data: PathBuf,
     pub pool: Arc<Pool>,
     pub retry_cap: i64,
+    pub dashboard_url: String,
 }
 
 pub struct Pool {

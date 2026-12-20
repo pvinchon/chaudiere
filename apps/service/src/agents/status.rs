@@ -20,7 +20,7 @@ fn waiting_on(label: &str) -> Option<&'static str> {
     })
 }
 
-fn body(prefix: &str, thread: &Thread, now: Timestamp) -> String {
+fn body(prefix: &str, dashboard: &str, thread: &Thread, now: Timestamp) -> String {
     let label = state_label(thread, now);
     let mut body = format!("**{prefix}{}**\n", label.unwrap_or(thread.state.name()));
     if thread.state != ThreadState::Done {
@@ -45,6 +45,11 @@ fn body(prefix: &str, thread: &Thread, now: Timestamp) -> String {
     if let Some(summary) = &thread.summary {
         body.push_str(&format!("\n- Latest: {summary}"));
     }
+    body.push_str(&format!(
+        "\n- Timeline: {}/threads/{}",
+        dashboard.trim_end_matches('/'),
+        thread.id
+    ));
     body
 }
 
@@ -54,15 +59,18 @@ impl Agents {
         let prefix = self.label_prefix();
         let now = Timestamp::now();
         let mut wanted: HashMap<String, (String, Timestamp)> = HashMap::new();
+        let mut owner: HashMap<String, i64> = HashMap::new();
         for thread in Thread::all().exec(&mut db).await? {
             let heartbeat = match (thread.state, thread.lease_until) {
                 (ThreadState::Running, Some(until)) => until - self.pool.lease,
                 _ => thread.updated_at,
             };
-            let status = (body(&prefix, &thread, now), heartbeat);
+            let status = (body(&prefix, &self.dashboard_url, &thread, now), heartbeat);
             if let (Some(pull), Some((repo, _))) = (thread.pull, thread.issue_id.rsplit_once('#')) {
                 wanted.insert(format!("{repo}#{pull}"), status.clone());
+                owner.insert(format!("{repo}#{pull}"), thread.id);
             }
+            owner.insert(thread.issue_id.clone(), thread.id);
             wanted.insert(thread.issue_id, status);
         }
         let stored: HashMap<String, Status> = Status::all()
@@ -130,6 +138,20 @@ impl Agents {
                     }
                 },
             };
+            if let Some(thread) = owner.get(&id) {
+                let what = match previous {
+                    Some(_) => format!("updated the status comment on {id}"),
+                    None => format!("posted the status comment on {id}"),
+                };
+                database::record(
+                    &mut db,
+                    *thread,
+                    &self.bot_login(),
+                    &what,
+                    Some(body.clone()),
+                )
+                .await?;
+            }
             Comment::filter_by_id(comment_id.clone())
                 .update()
                 .body(shown)

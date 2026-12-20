@@ -130,6 +130,13 @@ async fn issues(cx: &Cx) -> Result<impl View> {
                                 >
                                     <span>(thread.state.label())</span>
                                     <span class="text-stone-500">(&thread.stage)</span>
+                                    <a
+                                        class="underline"
+                                        data-timeline=(thread.id)
+                                        href=(format!("/threads/{}", thread.id))
+                                    >
+                                        "timeline"
+                                    </a>
                                     if let Some(pull) = thread.pull {
                                         if let Some(pull) = all
                                             .iter()

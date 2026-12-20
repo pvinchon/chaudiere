@@ -1,3 +1,4 @@
+mod activity;
 mod comment;
 mod delivery;
 mod instance;
@@ -9,6 +10,7 @@ mod status;
 mod step;
 mod thread;
 
+pub use activity::Activity;
 pub use comment::Comment;
 pub use delivery::Delivery;
 pub use instance::Instance;
@@ -20,6 +22,24 @@ pub use status::Status;
 pub use step::Step;
 pub use thread::{Thread, ThreadState};
 pub use toasty::Db;
+
+pub async fn record(
+    db: &mut impl toasty::Executor,
+    thread: i64,
+    who: &str,
+    what: &str,
+    detail: Option<String>,
+) -> toasty::Result<()> {
+    Activity::create()
+        .thread_id(thread)
+        .at(jiff::Timestamp::now())
+        .who(who.to_owned())
+        .what(what.to_owned())
+        .detail(detail)
+        .exec(db)
+        .await?;
+    Ok(())
+}
 
 pub async fn connect(url: &str) -> toasty::Result<Db> {
     Db::builder()

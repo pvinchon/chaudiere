@@ -3423,6 +3423,7 @@ dependencies = [
  "anyhow",
  "codehost",
  "database",
+ "futures-util",
  "getrandom 0.3.4",
  "jiff 0.2.46",
  "reqwest",
@@ -4341,6 +4342,7 @@ dependencies = [
  "topcoat-cookie",
  "topcoat-core",
  "topcoat-core-macro",
+ "topcoat-datastar",
  "topcoat-font",
  "topcoat-font-macro",
  "topcoat-l10n",
@@ -4448,6 +4450,21 @@ dependencies = [
  "quote",
  "syn 3.0.10",
  "topcoat-core-grammar",
+]
+
+[[package]]
+name = "topcoat-datastar"
+version = "0.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a8133a0cedcb88971c7627473c8248ca6e54e7f4e855ead26c10e5a12c0efc3"
+dependencies = [
+ "futures-util",
+ "http",
+ "memchr",
+ "serde",
+ "serde_json",
+ "topcoat-core",
+ "topcoat-router",
 ]
 
 [[package]]

@@ -55,11 +55,14 @@ impl Agents {
         let prefix = self.label_prefix();
         let now = Timestamp::now();
         let mut wanted: HashMap<String, Option<&str>> = HashMap::new();
+        let mut owner: HashMap<String, i64> = HashMap::new();
         for thread in Thread::all().exec(&mut db).await? {
             let label = state_label(&thread, now);
             if let (Some(pull), Some((repo, _))) = (thread.pull, thread.issue_id.rsplit_once('#')) {
                 wanted.insert(format!("{repo}#{pull}"), label);
+                owner.insert(format!("{repo}#{pull}"), thread.id);
             }
+            owner.insert(thread.issue_id.clone(), thread.id);
             wanted.insert(thread.issue_id, label);
         }
         let stored: HashMap<String, Vec<String>> = Labels::all()
@@ -103,6 +106,13 @@ impl Agents {
             if let Err(error) = self.code_host.relabel(&repo, number, &remove, add).await {
                 eprintln!("could not relabel {id}: {error:#}");
                 continue;
+            }
+            if let Some(thread) = owner.get(&id) {
+                let what = match &want {
+                    Some(want) => format!("labelled {id} {want}"),
+                    None => format!("removed the state label from {id}"),
+                };
+                database::record(&mut db, *thread, &self.bot_login(), &what, None).await?;
             }
             let kept: Vec<String> = names
                 .into_iter()

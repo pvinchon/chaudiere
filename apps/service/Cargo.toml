@@ -16,7 +16,8 @@ serde_json = "1"
 serde.workspace = true
 toasty.workspace = true
 tokio.workspace = true
-topcoat = { workspace = true, features = ["anyhow", "asset", "discover", "router", "serve", "tailwind", "view"] }
+topcoat = { workspace = true, features = ["anyhow", "asset", "datastar", "discover", "router", "serve", "tailwind", "view"] }
+futures-util = "0.3"
 
 [build-dependencies]
 topcoat = { workspace = true, features = ["tailwind"] }

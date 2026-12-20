@@ -61,6 +61,7 @@ test("Claude writes the tests and the change, reviewers approve each, the bot op
       const onIssue = await statuses(repo, issue.number);
       expect(onIssue).toHaveLength(1);
       expect(onIssue[0].body).toContain(`Pull request: #${pull.number}`);
+      expect(onIssue[0].body).toMatch(/Timeline: http:\/\/localhost:\d+\/threads\/\d+/);
     }).toPass({ timeout: 60_000, intervals: [3_000] });
 
     await page.goto(`${pull.html_url}/files`);
