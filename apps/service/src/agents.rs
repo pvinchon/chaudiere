@@ -18,6 +18,7 @@ pub const INTERVIEWER: &str = "interviewer";
 pub const TESTER: &str = "tester";
 pub const IMPLEMENTER: &str = "implementer";
 pub const MERGE: &str = "merge";
+pub const CI_FIXER: &str = "ci_fixer";
 pub const TEST_REVIEWER: &str = "test_reviewer";
 pub const IMPLEMENTATION_REVIEWER: &str = "implementation_reviewer";
 
@@ -239,7 +240,12 @@ impl Agents {
         if task.state != TaskState::Queued
             || !matches!(
                 task.stage.as_str(),
-                INTERVIEWER | TESTER | IMPLEMENTER | TEST_REVIEWER | IMPLEMENTATION_REVIEWER
+                INTERVIEWER
+                    | TESTER
+                    | IMPLEMENTER
+                    | TEST_REVIEWER
+                    | IMPLEMENTATION_REVIEWER
+                    | CI_FIXER
             )
         {
             return Ok(false);
@@ -282,7 +288,7 @@ impl Agents {
                     }
                 }
             }
-            TESTER | IMPLEMENTER => self.build(&context, &task.stage).await?,
+            TESTER | IMPLEMENTER | CI_FIXER => self.build(&context, &task.stage).await?,
             reviewer => self.review(&context, reviewer).await?,
         }
         Ok(true)
@@ -445,7 +451,7 @@ impl Agents {
         }
         if matches!(
             agent,
-            TESTER | IMPLEMENTER | TEST_REVIEWER | IMPLEMENTATION_REVIEWER
+            TESTER | IMPLEMENTER | TEST_REVIEWER | IMPLEMENTATION_REVIEWER | CI_FIXER
         ) {
             command.args(["--permission-mode", "bypassPermissions"]);
         }

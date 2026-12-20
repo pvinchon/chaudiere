@@ -66,7 +66,38 @@ struct AccessToken {
     token: String,
 }
 
+#[derive(Deserialize)]
+struct Runs {
+    workflow_runs: Vec<Run>,
+}
+
+#[derive(Deserialize)]
+struct Run {
+    id: u64,
+}
+
+#[derive(Deserialize)]
+struct Jobs {
+    jobs: Vec<Job>,
+}
+
+#[derive(Deserialize)]
+struct Job {
+    id: u64,
+    name: String,
+    conclusion: Option<String>,
+}
+
 const PAGE_SIZE: usize = 100;
+const LOG_TAIL: usize = 20_000;
+
+fn tail(text: &str, limit: usize) -> &str {
+    let mut start = text.len().saturating_sub(limit);
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    &text[start..]
+}
 const EMPTY_REPOSITORY: u16 = 409;
 
 impl GitHub {
@@ -154,6 +185,40 @@ impl GitHub {
             number: opened.number,
             url: opened.html_url,
         })
+    }
+
+    pub async fn ci_logs(&self, repo: &Repo, branch: &str) -> anyhow::Result<String> {
+        let client = self.installation_for(repo).await?;
+        let base = format!("/repos/{}/{}/actions", repo.owner, repo.name);
+        let runs: Runs = client
+            .get(
+                format!("{base}/runs"),
+                Some(&serde_json::json!({ "branch": branch, "status": "failure", "per_page": 1 })),
+            )
+            .await?;
+        let token = self.repo_token(repo).await?;
+        let http = reqwest::Client::builder().user_agent("chaudiere").build()?;
+        let mut logs = String::new();
+        for run in runs.workflow_runs {
+            let jobs: Jobs = client
+                .get(format!("{base}/runs/{}/jobs", run.id), None::<&()>)
+                .await?;
+            for job in jobs.jobs {
+                if job.conclusion.as_deref() != Some("failure") {
+                    continue;
+                }
+                let text = http
+                    .get(format!("https://api.github.com{base}/jobs/{}/logs", job.id))
+                    .bearer_auth(&token)
+                    .send()
+                    .await?
+                    .error_for_status()?
+                    .text()
+                    .await?;
+                logs.push_str(&format!("## {}\n{}\n", job.name, tail(&text, LOG_TAIL)));
+            }
+        }
+        Ok(logs)
     }
 
     pub async fn repo_token(&self, repo: &Repo) -> anyhow::Result<String> {

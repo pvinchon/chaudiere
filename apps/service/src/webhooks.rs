@@ -38,14 +38,22 @@ async fn github(cx: &Cx, body: Bytes) -> Result<&'static str> {
     }
     let delivery = header(cx, "x-github-delivery").ok_or_else(|| bad_request("no delivery id"))?;
     let event = header(cx, "x-github-event").ok_or_else(|| bad_request("no event name"))?;
-    let change =
-        github_webhook::parse(event, &body).map_err(|error| bad_request(error.to_string()))?;
     let agents = context::<Agents>(cx);
-    let incoming = inbox::incoming(agents, change.as_ref())
-        .await
-        .map_err(topcoat::Error::from_anyhow)?;
-    let bot = agents.bot_login();
-    match inbox::receive(&agents.db, &bot, incoming, delivery, event, change).await? {
+    let ci =
+        github_webhook::parse_ci(event, &body).map_err(|error| bad_request(error.to_string()))?;
+    let receipt = match ci {
+        Some(ci) => inbox::receive_ci(&agents.db, delivery, ci).await?,
+        None => {
+            let change = github_webhook::parse(event, &body)
+                .map_err(|error| bad_request(error.to_string()))?;
+            let incoming = inbox::incoming(agents, change.as_ref())
+                .await
+                .map_err(topcoat::Error::from_anyhow)?;
+            let bot = agents.bot_login();
+            inbox::receive(&agents.db, &bot, incoming, delivery, event, change).await?
+        }
+    };
+    match receipt {
         Receipt::Stored { kick } => {
             if let Some(task) = kick {
                 agents.kick(task).await;

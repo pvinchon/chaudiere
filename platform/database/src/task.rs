@@ -18,6 +18,7 @@ pub struct Task {
 
     pub error: Option<String>,
 
+    #[index]
     pub branch: Option<String>,
 
     pub pull: Option<i64>,

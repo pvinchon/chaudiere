@@ -1,0 +1,47 @@
+import { expect, test } from "../support/fixtures.ts";
+import { commits, failCi } from "../support/fake-host.ts";
+import { checkSuite, issueComment, issueOpened } from "../support/github-payloads.ts";
+import { botComments, send, threads, waitForState } from "../support/tasks.ts";
+
+const fixes = (service: Parameters<typeof commits>[0]) =>
+  commits(service, "main..chaudiere/1").filter((message) => message === "Fix CI for #1").length;
+
+test("a CI failure on the bot's PR is fixed from the logs, and green CI leaves it ready to merge", async ({
+  page,
+  service,
+}) => {
+  await send(service, issueOpened(1, "Add the feature", "@chaudiere-bot add the feature file"));
+  await waitForState(page, service, 1, "waiting_on_user", "merge");
+
+  await failCi(service, "chaudiere/1", "error: src/ci-ok.txt is missing");
+  await send(service, checkSuite("chaudiere/1", "failure"));
+  await expect.poll(() => fixes(service)).toBe(1);
+  await waitForState(page, service, 1, "waiting_on_user", "merge");
+  await expect(botComments(page, 1000).last()).toContainText(
+    "**CI fix**: The logs said: error: src/ci-ok.txt is missing",
+  );
+
+  await send(service, checkSuite("chaudiere/1", "success"));
+  await waitForState(page, service, 1, "waiting_on_user", "merge");
+});
+
+test("CI that never passes is escalated to the user after the retry cap", async ({ page, service }) => {
+  await send(service, issueOpened(1, "Add the feature", "@chaudiere-bot add the feature file"));
+  await waitForState(page, service, 1, "waiting_on_user", "merge");
+  await failCi(service, "chaudiere/1", "error: the build is broken for good");
+
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    await send(service, checkSuite("chaudiere/1", "failure"));
+    await expect.poll(() => fixes(service)).toBe(attempt);
+    await waitForState(page, service, 1, "waiting_on_user", "merge");
+  }
+  await send(service, checkSuite("chaudiere/1", "failure"));
+  await waitForState(page, service, 1, "waiting_on_user", "ci_fixer");
+  await threads(page, service);
+  await expect(botComments(page, 1).last()).toContainText("I tried 3 times and CI still fails.");
+  expect(fixes(service)).toBe(3);
+
+  await send(service, issueComment(1, "Add the feature", 60, "The build needs the new flag; try that."));
+  await expect.poll(() => fixes(service)).toBe(4);
+  await waitForState(page, service, 1, "waiting_on_user", "merge");
+});

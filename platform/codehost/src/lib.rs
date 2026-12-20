@@ -4,7 +4,7 @@ mod github;
 pub mod github_webhook;
 mod health;
 
-pub use change::{Change, CommentSnapshot, Post, ThreadKind, ThreadSnapshot, mentions};
+pub use change::{Change, CiResult, CommentSnapshot, Post, ThreadKind, ThreadSnapshot, mentions};
 pub use fake::{Fake, FakePull};
 pub use github::GitHub;
 pub use health::{Check, MISE_CONFIGS, checks};
@@ -96,6 +96,13 @@ impl CodeHost {
         match self {
             CodeHost::GitHub(github) => github.repo_token(repo).await,
             CodeHost::Fake(_) => Ok(format!("fake-token-for-{}", repo.full_name())),
+        }
+    }
+
+    pub async fn ci_logs(&self, repo: &Repo, branch: &str) -> anyhow::Result<String> {
+        match self {
+            CodeHost::GitHub(github) => github.ci_logs(repo, branch).await,
+            CodeHost::Fake(fake) => Ok(fake.ci_logs(repo, branch)),
         }
     }
 

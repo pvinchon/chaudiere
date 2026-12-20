@@ -7,9 +7,11 @@ paths:
   - "prompts/implementer.md"
   - "prompts/test_reviewer.md"
   - "prompts/implementation_reviewer.md"
+  - "prompts/ci_fixer.md"
   - "e2e/support/fake-host.ts"
   - "e2e/tests/build.spec.ts"
   - "e2e/tests/review.spec.ts"
+  - "e2e/tests/ci.spec.ts"
 ---
 
 # Building to a PR
@@ -18,6 +20,7 @@ paths:
 - Before an agent works in the checkout, the service runs `mise trust` and `mise install` when the repo has a mise config, and gives the agent mise's `PATH`. Those agents run with permission prompts bypassed; sandboxing comes later.
 - Agents never commit, push or call the code host. The service commits each build step's changes (`Add tests for #n`, `Implement #n`) as the bot, pushes, opens the PR after the first push, links it from the issue and posts every step's summary or verdict on the PR. A reviewer's checkout is reset after it runs.
 - Reviewers get the diff against the default branch and answer `approved` and `reasons`. A rejection sends the work back to its builder with the reasons as feedback; an implementer that touches a file the tester committed is refused the same way, without committing. After `RETRY_CAP` attempts the bot asks the user on the issue and waits; their reply resumes the builder. After the implementation is approved the task waits on the user to merge.
+- CI results arrive as `check_suite` completed webhooks, matched to a task by its branch. A failure while the task waits to be merged runs the CI fixer with the failing jobs' logs (the tail of each); it commits `Fix CI for #n`, pushes, and the task waits again with one more attempt counted. Green CI resets the count. Once the count reaches `RETRY_CAP`, the next failure asks the user instead, and their reply runs the fixer again.
 - An agent that answers `done: false`, or a build step that changes nothing, blocks the task with a comment giving the agent's problem, the repo health checks that fail and how to fix them. A mention on a blocked or crashed task retries its stage.
 - Errors from git are stored with any `x-access-token` in them redacted.
 - The fake code host keeps real bare git repos under `DATA_DIR/fake-remotes` and records pull requests in memory (`GET /_fake/pulls`). Every e2e test gets a healthy `acme/app` seeded by default; `test.use({ repoPaths })` seeds something else.

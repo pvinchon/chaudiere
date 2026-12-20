@@ -55,6 +55,11 @@ const answers = {
   },
   tester: () => build("tester", { "tests/feature.test.sh": `[ ${turn} -gt 0 ] && grep -q feature src/feature.txt\n` }),
   implementer: () => build("implementer", { "src/feature.txt": `feature ${turn}\n` }),
+  ci_fixer: () => {
+    const log = prompt.match(/CI failed on this branch\. The failing logs:\n\n```\n([^\n]*)/)?.[1] ?? "no logs";
+    const fixed = build("ci_fixer", { [`src/ci-fix-${turn}.txt`]: "fixed\n" });
+    return fixed.done ? { ...fixed, summary: `The logs said: ${log}` } : fixed;
+  },
   test_reviewer: () => script.test_reviewer?.[turn - 1] ?? { approved: true, reasons: "The tests cover the goal." },
   implementation_reviewer: () =>
     script.implementation_reviewer?.[turn - 1] ?? { approved: true, reasons: "The change meets the goal." },

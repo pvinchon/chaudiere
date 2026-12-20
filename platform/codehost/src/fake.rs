@@ -30,6 +30,7 @@ pub struct Fake {
     repos: Arc<Mutex<Vec<SeededRepo>>>,
     comments: Arc<Mutex<Vec<String>>>,
     pulls: Arc<Mutex<Vec<FakePull>>>,
+    ci_logs: Arc<Mutex<Vec<(String, String, String)>>>,
 }
 
 const FIRST_PULL: u64 = 1000;
@@ -57,6 +58,7 @@ impl Fake {
             repos: Default::default(),
             comments: Default::default(),
             pulls: Default::default(),
+            ci_logs: Default::default(),
         }
     }
 
@@ -140,5 +142,23 @@ impl Fake {
 
     pub fn pulls(&self) -> Vec<FakePull> {
         self.pulls.lock().unwrap().clone()
+    }
+
+    pub fn fail_ci(&self, repo: &Repo, branch: &str, log: &str) {
+        self.ci_logs
+            .lock()
+            .unwrap()
+            .push((repo.full_name(), branch.to_owned(), log.to_owned()));
+    }
+
+    pub fn ci_logs(&self, repo: &Repo, branch: &str) -> String {
+        self.ci_logs
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|(name, on, _)| *name == repo.full_name() && on == branch)
+            .map(|(_, _, log)| log.clone())
+            .unwrap_or_default()
     }
 }

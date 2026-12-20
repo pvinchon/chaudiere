@@ -2,7 +2,7 @@ use hmac::{Hmac, Mac};
 use serde::Deserialize;
 use sha2::Sha256;
 
-use crate::{Change, CommentSnapshot, Post, Repo, ThreadKind, ThreadSnapshot};
+use crate::{Change, CiResult, CommentSnapshot, Post, Repo, ThreadKind, ThreadSnapshot};
 
 pub fn signature_is_valid(secret: &str, body: &[u8], header: &str) -> bool {
     let Some(hex_digest) = header.strip_prefix("sha256=") else {
@@ -121,6 +121,43 @@ fn comment(comment: Comment) -> CommentSnapshot {
     }
 }
 
+#[derive(Deserialize)]
+struct CheckSuite {
+    head_branch: Option<String>,
+    conclusion: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct CiPayload {
+    action: String,
+    check_suite: CheckSuite,
+    repository: Repository,
+}
+
+pub fn parse_ci(event: &str, body: &[u8]) -> anyhow::Result<Option<CiResult>> {
+    if event != "check_suite" {
+        return Ok(None);
+    }
+    let payload: CiPayload = serde_json::from_slice(body)?;
+    let (Some(branch), Some(conclusion)) = (
+        payload.check_suite.head_branch,
+        payload.check_suite.conclusion,
+    ) else {
+        return Ok(None);
+    };
+    if payload.action != "completed" || conclusion == "cancelled" || conclusion == "stale" {
+        return Ok(None);
+    }
+    Ok(Some(CiResult {
+        repo: Repo {
+            owner: payload.repository.owner.login,
+            name: payload.repository.name,
+        },
+        branch,
+        passed: matches!(conclusion.as_str(), "success" | "neutral" | "skipped"),
+    }))
+}
+
 pub fn parse(event: &str, body: &[u8]) -> anyhow::Result<Option<Change>> {
     let payload: Payload = serde_json::from_slice(body)?;
     let Some(repository) = payload.repository else {
@@ -173,6 +210,43 @@ mod tests {
         format!(
             r#"{{"number": 7, "title": "Fix it", "body": "Please", "state": "open", "user": {{"login": "ann"}}, "html_url": "https://github.com/acme/app/issues/7", "author_association": "OWNER"{extra}}}"#
         )
+    }
+
+    fn suite(action: &str, conclusion: &str) -> String {
+        format!(
+            r#"{{"action": "{action}", "check_suite": {{"head_branch": "chaudiere/7", "conclusion": {conclusion}}}, {REPOSITORY}}}"#
+        )
+    }
+
+    #[test]
+    fn a_completed_check_suite_is_a_ci_result() {
+        let failed =
+            parse_ci("check_suite", suite("completed", r#""failure""#).as_bytes()).unwrap();
+        assert_eq!(
+            failed,
+            Some(CiResult {
+                repo: Repo {
+                    owner: "acme".into(),
+                    name: "app".into()
+                },
+                branch: "chaudiere/7".into(),
+                passed: false
+            })
+        );
+        let passed =
+            parse_ci("check_suite", suite("completed", r#""success""#).as_bytes()).unwrap();
+        assert!(passed.unwrap().passed);
+    }
+
+    #[test]
+    fn unfinished_or_cancelled_suites_are_ignored() {
+        for body in [
+            suite("requested", "null"),
+            suite("completed", r#""cancelled""#),
+        ] {
+            assert_eq!(parse_ci("check_suite", body.as_bytes()).unwrap(), None);
+        }
+        assert_eq!(parse_ci("issues", b"{}").unwrap(), None);
     }
 
     #[test]

@@ -64,6 +64,17 @@ export const reviewComment = (number: number, title: string, id: number, body: s
 export const sign = (secret: string, body: string) =>
   `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
 
+export function checkSuite(branch: string, conclusion: "success" | "failure") {
+  return {
+    event: "check_suite",
+    payload: {
+      action: "completed",
+      check_suite: { head_branch: branch, conclusion },
+      repository,
+    },
+  };
+}
+
 export async function deliver(
   url: string,
   secret: string,

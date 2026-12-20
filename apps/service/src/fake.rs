@@ -34,3 +34,21 @@ async fn seed_repo(cx: &Cx, Json(seed): Json<SeedRepo>) -> Result<&'static str> 
 async fn pulls(cx: &Cx) -> Result<Json<Vec<FakePull>>> {
     Ok(Json(fake(cx)?.pulls()))
 }
+
+#[derive(Deserialize)]
+struct FailCi {
+    owner: String,
+    name: String,
+    branch: String,
+    log: String,
+}
+
+#[route(POST "/_fake/ci")]
+async fn fail_ci(cx: &Cx, Json(fail): Json<FailCi>) -> Result<&'static str> {
+    let repo = Repo {
+        owner: fail.owner,
+        name: fail.name,
+    };
+    fake(cx)?.fail_ci(&repo, &fail.branch, &fail.log);
+    Ok("failed")
+}

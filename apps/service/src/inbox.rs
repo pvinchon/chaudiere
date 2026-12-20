@@ -1,4 +1,4 @@
-use codehost::{Change, CommentSnapshot, ThreadSnapshot, mentions};
+use codehost::{Change, CiResult, CommentSnapshot, ThreadSnapshot, mentions};
 use database::{Comment, Db, Event, Task, TaskState, Thread, ThreadKind};
 use jiff::Timestamp;
 use toasty::Executor;
@@ -102,6 +102,47 @@ pub async fn incoming(
             .can_write(&change.thread().repo, &post.author)
             .await?;
     Ok(Some(Incoming { mention, writer }))
+}
+
+pub async fn receive_ci(db: &Db, delivery_id: &str, ci: CiResult) -> toasty::Result<Receipt> {
+    let mut db = db.clone();
+    let mut tx = db.transaction().await?;
+    let recorded = Event::upsert_by_delivery_id(delivery_id.to_owned())
+        .kind("check_suite".to_owned())
+        .received_at(Timestamp::now())
+        .or_ignore()
+        .exec(&mut tx)
+        .await?;
+    if recorded.is_none() {
+        tx.rollback().await?;
+        return Ok(Receipt::Duplicate);
+    }
+    let prefix = format!("{}#", ci.repo.full_name());
+    let task = Task::filter_by_branch(Some(ci.branch))
+        .exec(&mut tx)
+        .await?
+        .into_iter()
+        .find(|task| task.thread_id.starts_with(&prefix));
+    let mut kick = None;
+    if let Some(task) =
+        task.filter(|task| task.state == TaskState::WaitingOnUser && task.stage == agents::MERGE)
+    {
+        let update = Task::filter_by_id(task.id)
+            .update()
+            .updated_at(Timestamp::now());
+        if ci.passed {
+            update.attempts(0).exec(&mut tx).await?;
+        } else {
+            update
+                .state(TaskState::Queued)
+                .stage(agents::CI_FIXER)
+                .exec(&mut tx)
+                .await?;
+            kick = Some(task.id);
+        }
+    }
+    tx.commit().await?;
+    Ok(Receipt::Stored { kick })
 }
 
 pub async fn receive(

@@ -26,3 +26,12 @@ export function files(service: Service, branch: string, owner = "acme", name = "
   const remote = join(service.data, "fake-remotes", owner, `${name}.git`);
   return execFileSync("git", ["-C", remote, "ls-tree", "-r", "--name-only", branch], { encoding: "utf8" }).trim().split("\n");
 }
+
+export async function failCi(service: Service, branch: string, log: string, owner = "acme", name = "app") {
+  const response = await fetch(`${service.url}/_fake/ci`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ owner, name, branch, log }),
+  });
+  if (!response.ok) throw new Error(`failing CI failed: ${response.status}`);
+}

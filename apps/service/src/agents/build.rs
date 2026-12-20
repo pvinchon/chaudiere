@@ -8,7 +8,8 @@ use jiff::Timestamp;
 use serde::Deserialize;
 
 use super::{
-    Agents, Built, IMPLEMENTATION_REVIEWER, IMPLEMENTER, MERGE, TEST_REVIEWER, TESTER, Work, run,
+    Agents, Built, CI_FIXER, IMPLEMENTATION_REVIEWER, IMPLEMENTER, MERGE, TEST_REVIEWER, TESTER,
+    Work, run,
 };
 
 const DIFF_LIMIT: usize = 60_000;
@@ -48,6 +49,7 @@ fn title_of(agent: &str) -> &'static str {
         TESTER => "Tests",
         IMPLEMENTER => "Implementation",
         TEST_REVIEWER => "Test review",
+        CI_FIXER => "CI fix",
         _ => "Implementation review",
     }
 }
@@ -161,10 +163,24 @@ impl Agents {
             path: Some(self.toolchain(work).await?),
             ..context.clone()
         };
-        let feedback = task
-            .feedback
-            .as_ref()
-            .map(|feedback| format!("Reviewer feedback to address:\n{feedback}"));
+        let feedback = if agent == CI_FIXER {
+            if task.attempts >= self.retry_cap {
+                return self
+                    .escalate(context, CI_FIXER, task.attempts, "CI still fails.")
+                    .await;
+            }
+            let logs = self
+                .code_host
+                .ci_logs(&context.repo, &checkout.branch)
+                .await?;
+            Some(format!(
+                "CI failed on this branch. The failing logs:\n\n```\n{logs}\n```"
+            ))
+        } else {
+            task.feedback
+                .as_ref()
+                .map(|feedback| format!("Reviewer feedback to address:\n{feedback}"))
+        };
         let built: Built = self.converse(&tooled, agent, feedback).await?;
         if !built.done {
             return self
@@ -198,6 +214,7 @@ impl Agents {
         if !self.git(work, &["status", "--porcelain"]).await?.is_empty() {
             let message = match agent {
                 TESTER => format!("Add tests for #{}", context.thread.number),
+                CI_FIXER => format!("Fix CI for #{}", context.thread.number),
                 _ => format!("Implement #{}", context.thread.number),
             };
             self.git(work, &["commit", "-q", "-m", &message]).await?;
@@ -215,14 +232,24 @@ impl Agents {
         )
         .await?;
         let mut db = self.db.clone();
-        Task::filter_by_id(task.id)
+        let update = Task::filter_by_id(task.id)
             .update()
-            .state(TaskState::Queued)
-            .stage(reviewer_of(agent))
             .feedback(None)
-            .updated_at(Timestamp::now())
-            .exec(&mut db)
-            .await?;
+            .updated_at(Timestamp::now());
+        if agent == CI_FIXER {
+            update
+                .state(TaskState::WaitingOnUser)
+                .stage(MERGE)
+                .attempts(task.attempts + 1)
+                .exec(&mut db)
+                .await?;
+        } else {
+            update
+                .state(TaskState::Queued)
+                .stage(reviewer_of(agent))
+                .exec(&mut db)
+                .await?;
+        }
         Ok(())
     }
 
@@ -300,18 +327,39 @@ impl Agents {
                 .await?;
             return Ok(());
         }
+        update.exec(&mut db).await?;
+        let why = format!(
+            "the {} work still is not accepted",
+            title_of(builder).to_lowercase()
+        );
+        let why = format!(
+            "{why}. The latest reasons:\n\n> {}",
+            reasons.replace('\n', "\n> ")
+        );
+        self.escalate(context, builder, attempts, &why).await
+    }
+
+    async fn escalate(
+        &self,
+        context: &Work<'_>,
+        stage: &str,
+        attempts: i64,
+        why: &str,
+    ) -> anyhow::Result<()> {
         self.reply(
             context.thread,
             &format!(
-                "I tried {attempts} times and the {} work still is not accepted. The latest reasons:\n\n> {}\n\nTell me here how to proceed and I will try again.",
-                title_of(builder).to_lowercase(),
-                reasons.replace('\n', "\n> ")
+                "I tried {attempts} times and {why}\n\nTell me here how to proceed and I will try again."
             ),
         )
         .await?;
-        update
+        let mut db = self.db.clone();
+        Task::filter_by_id(context.task.id)
+            .update()
             .state(TaskState::WaitingOnUser)
+            .stage(stage)
             .attempts(0)
+            .updated_at(Timestamp::now())
             .exec(&mut db)
             .await?;
         Ok(())

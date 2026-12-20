@@ -40,6 +40,13 @@ pub struct Post {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CiResult {
+    pub repo: Repo,
+    pub branch: String,
+    pub passed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
     Thread {
         thread: ThreadSnapshot,
