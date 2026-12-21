@@ -87,11 +87,11 @@ export const commentDeleted = (number: number, title: string, id: number) => {
 export const sign = (secret: string, body: string) =>
   `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
 
-export function pullRequestMerged(number: number, title: string, branch: string) {
+export function pullRequestMerged(number: number, title: string, branch: string, action = "closed") {
   return {
     event: "pull_request",
     payload: {
-      action: "closed",
+      action,
       pull_request: {
         number,
         title,

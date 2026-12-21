@@ -186,7 +186,6 @@ struct MergedPull {
 
 #[derive(Deserialize)]
 struct MergePayload {
-    action: String,
     pull_request: MergedPull,
     repository: Repository,
 }
@@ -199,9 +198,6 @@ pub fn parse_merge(event: &str, body: &[u8]) -> anyhow::Result<Option<Merged>> {
     let (Some(true), Some(head)) = (payload.pull_request.merged, payload.pull_request.head) else {
         return Ok(None);
     };
-    if payload.action != "closed" {
-        return Ok(None);
-    }
     Ok(Some(Merged {
         repo: Repo {
             owner: payload.repository.owner.login,
@@ -311,6 +307,8 @@ mod tests {
             parse_merge("pull_request", body("opened", false).as_bytes()).unwrap(),
             None
         );
+        let early = parse_merge("pull_request", body("unlabeled", true).as_bytes()).unwrap();
+        assert_eq!(early.unwrap().branch, "chaudiere/7");
     }
 
     #[test]

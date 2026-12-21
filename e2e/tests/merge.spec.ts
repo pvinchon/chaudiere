@@ -30,6 +30,19 @@ test("a comment whose webhook shows the PR closed before the merge webhook arriv
   await expect(botComments(page, 1).last()).toContainText("All merged, so this issue is done.");
 });
 
+test("another webhook showing the PR merged, arriving before its closed webhook, moves the thread on instead of cancelling it", async ({ page, service }) => {
+  await send(service, issueOpened(1, "Add the feature", "@chaudiere-bot add the feature file"));
+  await waitForState(page, service, 1, "waiting_on_user", "merge");
+  const [pull] = await pulls(service);
+
+  await merge(service, pull.number);
+  await send(service, pullRequestMerged(pull.number, pull.title, pull.head, "unlabeled"));
+  await waitForState(page, service, 1, "done");
+  await send(service, pullRequestMerged(pull.number, pull.title, pull.head));
+  await waitForState(page, service, 1, "done");
+  await expect(botComments(page, 1).filter({ hasText: "All merged, so this issue is done." })).toHaveCount(1);
+});
+
 test("the issue's close webhook, landing while the planner that closed it still runs, does not cancel the thread", async ({ page, service }) => {
   const slow = script({ slow: { planner: { port: service.port, ms: 3_000 } } });
   await send(service, issueOpened(1, "Add the feature", `@chaudiere-bot add the feature file${slow}`));
