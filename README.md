@@ -1,1 +1,67 @@
 # Chaudiere
+
+Chaudiere turns GitHub issues into reviewed pull requests. Mention the bot on an issue, agree on what to build in the comments, and a team of Claude agents writes the tests, the change and the pull request description. A person reviews and merges.
+
+## How it works
+
+1. **Ask.** Someone with write access mentions `@chaudiere-bot` on an issue or a pull request. That starts a thread, the unit of work, and the bot reacts 👀 on every post it will act on.
+2. **Interview.** The interviewer asks one question at a time until the work is clear, then confirms what it will build. Work that must ship in steps becomes a plan of several pull requests, merged one after another.
+3. **Build.** In a checkout of the repo, the tester writes failing tests, the test reviewer checks them, the implementer makes them pass, and the implementation reviewer checks the change. A rejection sends the work back with the reasons.
+4. **Describe.** The bot's pull request opens as a draft. Once the implementation is approved, the describer writes its description (what and why, how to check it, where to look, what was left out), and the pull request is marked ready for review.
+5. **Steer and merge.** Comments on the pull request steer the work on the same branch. The CI fixer fixes failing CI, and the rebaser rebases when the base branch moves. People merge; the bot never does. After a merge the planner starts the next part, or closes the issue.
+
+Each issue and pull request carries one state label (`chaudiere: working`, `needs review`, `stuck`, `needs admin` and so on) and one status comment kept up to date. A dashboard shows every thread, issue, pull request and worker, with metrics on where the time goes and a live timeline of each thread.
+
+## Safety
+
+- **Only writers start work.** Agents never see what people without write access wrote: their posts are replaced by a line saying they are hidden.
+- **Agents hold no secrets.** An agent runs with a cleared environment and no code host token. It reaches Claude through the service's proxy with a token that changes at every step. The service does all the git and GitHub work itself: fetching, committing, pushing, opening pull requests and commenting.
+- **People merge.** Asked to merge, the bot says that people merge.
+
+## Running it
+
+You need [mise](https://mise.jdx.dev) and Docker. mise installs the rest (Rust, Node, cloudflared) from `mise.toml`.
+
+```sh
+mise install
+mise exec -- make dev
+```
+
+This starts Postgres, creates the database and serves the dashboard at http://127.0.0.1:3000, rebuilding on every change. By default the code host is an in-memory fake, so nothing touches GitHub.
+
+## Tests
+
+Three tiers, each run only once the faster one passes:
+
+```sh
+mise exec -- make check
+mise exec -- make e2e
+mise exec -- make live
+```
+
+- `make check`: format, clippy, unit tests, and repository checks such as no comments in code and no secrets.
+- `make e2e`: the service against a fake GitHub and a fake agent, driven in a browser by Playwright. Every test records a video in `e2e/test-results/`.
+- `make live`: the service against real GitHub and Claude, on throwaway repos in the test org.
+
+CI runs the first two on every push.
+
+## Real GitHub
+
+`make live` and `make demo` need a GitHub App and its secrets.
+
+1. Create the App with `node scripts/create-github-app.mjs <org> <name>`.
+2. Put the secrets that `mise.live.toml` lists into `mise.local.toml`, which git ignores, under `[env]`.
+
+`make demo` runs the service on the development database against real GitHub and Claude, with a lasting demo repo seeded from `e2e/live/seed.ts`, so you can use the bot on GitHub as a person would. `make demo-reset` deletes the demo repo and its data.
+
+## Layout
+
+- `apps/service`: webhooks, the worker pool, the agent runner, the Claude proxy and the dashboard, built with Topcoat.
+- `platform/codehost`: GitHub and the fake code host, behind one enum.
+- `platform/database`: the Postgres models and migrations.
+- `platform/checks`: the repository checks run by `make check`.
+- `prompts/`: one prompt per agent, with its model in the frontmatter.
+- `e2e/`: the Playwright tests: `tests/` against the fakes, `live/` against real GitHub and Claude.
+- `.claude/rules/`: what is built and why, one short file per area.
+
+`AGENTS.md` says how work is done in this repo.
