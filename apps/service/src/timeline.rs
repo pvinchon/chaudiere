@@ -173,7 +173,7 @@ async fn event(cx: &Cx, event: &RunEvent) -> Result<impl View> {
             }
             <pre class="whitespace-pre-wrap text-[#111827]">(shown)</pre>
             if let Some(rest) = rest {
-                <details>
+                <details data-preserve-attr="open">
                     <summary class="cursor-pointer text-[#6b7280]">
                         (format!("{} more lines", lines.len() - SHOWN_LINES))
                     </summary>
@@ -190,7 +190,7 @@ async fn entry(cx: &Cx, item: &Item) -> Result<impl View> {
         <li id=(&item.key) data-activity=(&item.key) class="pl-4">
             head(item: item)
             if let Some(detail) = &item.detail {
-                <details class="mt-1 text-sm">
+                <details class="mt-1 text-sm" data-preserve-attr="open">
                     <summary class="cursor-pointer text-[#6b7280]">
                         (detail
                             .lines()
@@ -204,7 +204,7 @@ async fn entry(cx: &Cx, item: &Item) -> Result<impl View> {
                 </details>
             }
             if let Some((step, events)) = &item.run {
-                <details class="mt-1">
+                <details class="mt-1" data-preserve-attr="open">
                     <summary class="cursor-pointer text-sm text-[#6b7280]">
                         "the run"
                     </summary>

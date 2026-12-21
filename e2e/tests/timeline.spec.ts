@@ -70,6 +70,28 @@ test("an agent run folds to one line with its outcome and summary, and unfolds t
   await expect(output).not.toContainText("fake-token-for");
 });
 
+test("a fold opened before the live stream connects stays open when the stream redraws the list", async ({ page, service }) => {
+  await send(service, issueOpened(1, "Add the feature", "@chaudiere-bot add the feature file"));
+  await waitForState(page, service, 1, "waiting_on_user", "merge");
+  let connect = () => {};
+  const held = new Promise<void>((resolve) => {
+    connect = resolve;
+  });
+  await page.route(/\/threads\/\d+\/live/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await openTimeline(page, service, 1);
+  const implementer = activities(page).filter({ hasText: /implementer ran: ok/ });
+  await implementer.getByText("the run").click();
+  await expect(implementer.locator('[data-event="tool"]')).toBeVisible();
+
+  connect();
+  await send(service, issueComment(1, "Add the feature", 90, "Thanks"));
+  await expect(activities(page).filter({ hasText: "Thanks" })).toHaveCount(1, { timeout: 10_000 });
+  await expect(implementer.locator('[data-event="tool"]')).toBeVisible();
+});
+
 test("a running agent's events stream into its open fold", async ({ page, service }) => {
   const slow = script({ slow: { implementer: { port: service.port, ms: 6_000 } } });
   await send(service, issueOpened(1, "Add the feature", `@chaudiere-bot add the feature file${slow}`));
