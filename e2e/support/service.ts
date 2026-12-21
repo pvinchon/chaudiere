@@ -6,6 +6,7 @@ import { createServer as createHttpServer, type IncomingHttpHeaders } from "node
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { finished } from "node:stream/promises";
 
 export const root = resolve(import.meta.dirname, "../..");
 
@@ -65,18 +66,28 @@ async function waitForHealth(url: string, exited: () => boolean) {
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
     if (exited()) throw new Error("the service exited before it was healthy");
-    const healthy = await fetch(`${url}/health`).then((r) => r.ok, () => false);
+    const healthy = await fetch(`${url}/health`, { signal: AbortSignal.timeout(5_000) }).then((r) => r.ok, () => false);
     if (healthy) return;
     await new Promise((r) => setTimeout(r, 100));
   }
   throw new Error(`the service at ${url} never became healthy`);
 }
 
+type StartOptions = {
+  database?: string;
+  env?: Record<string, string>;
+  join?: Service;
+  pickPort?: () => Promise<number>;
+};
+
+const START_ATTEMPTS = 3;
+
 export async function startService({
   database = uniqueDatabase(),
   env: extra = {},
   join: other,
-}: { database?: string; env?: Record<string, string>; join?: Service } = {}): Promise<Service> {
+  pickPort = freePort,
+}: StartOptions = {}): Promise<Service> {
   if (other) database = other.database;
   const databaseUrl = `postgresql://${env("DATABASE_USER")}:${env("DATABASE_PASSWORD")}@localhost:${env("DATABASE_PORT")}/${database}`;
   if (!other) {
@@ -86,50 +97,76 @@ export async function startService({
       stdio: "pipe",
     });
   }
-  const port = await freePort();
-  const webhookPort = extra.WEBHOOK_PORT ? Number(extra.WEBHOOK_PORT) : await freePort();
-  const url = `http://127.0.0.1:${port}`;
   const anthropic = await fakeAnthropic();
   const data = mkdtempSync(join(tmpdir(), "chaudiere-e2e-"));
-  const child = spawn(resolve(root, "target/debug/service"), {
-    env: {
-      ...process.env,
-      PORT: String(port),
-      WEBHOOK_PORT: String(webhookPort),
-      GITHUB_WEBHOOK_SECRET: WEBHOOK_SECRET,
-      GITHUB_APP_SLUG: BOT,
-      AGENT_COMMAND: resolve(root, "e2e/support/fake-agent.mjs"),
-      ANTHROPIC_UPSTREAM: anthropic.url,
-      ANTHROPIC_API_KEY: ANTHROPIC_KEY,
-      CLAUDE_CODE_OAUTH_TOKEN: "",
-      DATA_DIR: data,
-      FAKE_REMOTES: other ? join(other.data, "fake-remotes") : join(data, "fake-remotes"),
-      DATABASE_URL: databaseUrl,
-      RUST_LOG: "warn",
-      ...extra,
-    },
-    stdio: ["ignore", "ignore", "inherit"],
-  });
-  let exited = false;
-  child.on("exit", () => (exited = true));
-  const kill = async (signal: NodeJS.Signals) => {
-    if (!exited) {
-      child.kill(signal);
-      await once(child, "exit");
-    }
-  };
-  const stop = async () => {
-    await kill("SIGTERM");
+  const cleanUp = () => {
     if (!other) postgres("dropdb", "--force", database);
     anthropic.close();
     rmSync(data, { recursive: true, force: true });
   };
-  try {
-    await waitForHealth(url, () => exited);
-  } catch (error) {
-    await stop();
+  const launch = async () => {
+    const port = await pickPort();
+    const webhookPort = extra.WEBHOOK_PORT ? Number(extra.WEBHOOK_PORT) : await pickPort();
+    const url = `http://127.0.0.1:${port}`;
+    const child = spawn(resolve(root, "target/debug/service"), {
+      env: {
+        ...process.env,
+        PORT: String(port),
+        WEBHOOK_PORT: String(webhookPort),
+        GITHUB_WEBHOOK_SECRET: WEBHOOK_SECRET,
+        GITHUB_APP_SLUG: BOT,
+        AGENT_COMMAND: resolve(root, "e2e/support/fake-agent.mjs"),
+        ANTHROPIC_UPSTREAM: anthropic.url,
+        ANTHROPIC_API_KEY: ANTHROPIC_KEY,
+        CLAUDE_CODE_OAUTH_TOKEN: "",
+        DATA_DIR: data,
+        FAKE_REMOTES: other ? join(other.data, "fake-remotes") : join(data, "fake-remotes"),
+        DATABASE_URL: databaseUrl,
+        RUST_LOG: "warn",
+        ...extra,
+      },
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    let errors = "";
+    let healthy = false;
+    child.stderr.on("data", (chunk) => {
+      process.stderr.write(chunk);
+      if (!healthy) errors += chunk;
+    });
+    let exited = false;
+    child.on("exit", () => (exited = true));
+    const kill = async (signal: NodeJS.Signals) => {
+      if (!exited) {
+        child.kill(signal);
+        await once(child, "exit");
+      }
+    };
+    try {
+      await waitForHealth(url, () => exited);
+      healthy = true;
+    } catch (error) {
+      await kill("SIGTERM");
+      await finished(child.stderr);
+      if (errors.includes("AddrInUse")) return undefined;
+      throw error;
+    }
+    return { url, port, webhookPort, kill };
+  };
+  const launched = await (async () => {
+    for (let attempt = 0; attempt < START_ATTEMPTS; attempt++) {
+      const running = await launch();
+      if (running) return running;
+    }
+    throw new Error(`the service found its ports taken ${START_ATTEMPTS} times in a row`);
+  })().catch((error) => {
+    cleanUp();
     throw error;
-  }
+  });
+  const { url, port, webhookPort, kill } = launched;
+  const stop = async () => {
+    await kill("SIGTERM");
+    cleanUp();
+  };
   return {
     url,
     port,

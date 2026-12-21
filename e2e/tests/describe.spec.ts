@@ -31,7 +31,7 @@ test("steering on the PR rewrites the bot's section in place", async ({ page, se
   expect(pull.body).toBe(section("Part of #1.\n\nFirst."));
 
   await send(service, issueComment(pull.number, pull.title, 70, "@chaudiere-bot also handle the empty case", { onPullRequest: true }));
-  await expect.poll(async () => (await pulls(service))[0].body).toBe(section("Part of #1.\n\nSecond."));
+  await expect.poll(async () => (await pulls(service))[0].body, { timeout: 30_000 }).toBe(section("Part of #1.\n\nSecond."));
 });
 
 test("on someone else's PR the bot's section is appended after their description, and the PR's draft status is left alone", async ({

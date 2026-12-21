@@ -4,11 +4,12 @@ import { databaseFor, repoPrefixFor } from "../support/builder.ts";
 import { root, startService } from "../support/service.ts";
 
 test("the main checkout and worktrees get their own database and repo prefix", () => {
-  const worktree = `${root}/.claude/worktrees/fix-login-1a2b3c`;
-  expect(databaseFor(root)).toBe("chaudiere");
+  const [main] = root.split("/.claude/worktrees/");
+  const worktree = `${main}/.claude/worktrees/fix-login-1a2b3c`;
+  expect(databaseFor(main)).toBe("chaudiere");
   expect(databaseFor(worktree)).toBe("chaudiere_fix_login_1a2b3c");
-  expect(repoPrefixFor(root)).toMatch(/^t-[0-9a-f]{6}-$/);
-  expect(repoPrefixFor(worktree)).not.toBe(repoPrefixFor(root));
+  expect(repoPrefixFor(main)).toMatch(/^t-[0-9a-f]{6}-$/);
+  expect(repoPrefixFor(worktree)).not.toBe(repoPrefixFor(main));
 });
 
 test("two copies run side by side from two worktrees", async ({ page }) => {

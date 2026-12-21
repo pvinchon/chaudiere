@@ -12,7 +12,7 @@ test("a mention on the bot's PR steers the work, continuing the session on the s
     service,
     issueComment(pull.number, pull.title, 70, "@chaudiere-bot also handle the empty case", { onPullRequest: true }),
   );
-  await expect.poll(() => commits(service, "main..chaudiere/1").length).toBe(4);
+  await expect.poll(() => commits(service, "main..chaudiere/1").length, { timeout: 60_000 }).toBe(4);
   await waitForState(page, service, 1, "waiting_on_user", "merge");
 
   expect(await pulls(service)).toHaveLength(1);
@@ -46,7 +46,7 @@ test("a question asked on the PR is answered there, and the answer resumes the w
   await expect(botComments(page, pull.number).last()).toContainText("Should the empty case return nothing or fail?");
 
   await send(service, issueComment(pull.number, pull.title, 72, "Return nothing.", { onPullRequest: true }));
-  await expect.poll(() => commits(service, "main..chaudiere/1").length).toBe(4);
+  await expect.poll(() => commits(service, "main..chaudiere/1").length, { timeout: 60_000 }).toBe(4);
   await waitForState(page, service, 1, "waiting_on_user", "merge");
   await issues(page, service, "pulls");
   await expect(botComments(page, pull.number).filter({ hasText: "Returning nothing, starting." })).toHaveCount(1);
@@ -59,7 +59,7 @@ test("a writer's review comment on the bot's PR, without a mention, gets 👀 an
 
   await send(service, reviewComment(pull.number, pull.title, 71, "Can you also handle the empty case?", owner));
   expect(await reactions(service)).toContain("github:review:71");
-  await expect.poll(() => commits(service, "main..chaudiere/1").length).toBe(4);
+  await expect.poll(() => commits(service, "main..chaudiere/1").length, { timeout: 60_000 }).toBe(4);
   await waitForState(page, service, 1, "waiting_on_user", "merge");
 });
 

@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "../support/fixtures.ts";
-import { checkSuite, issueComment, issueOpened } from "../support/github-payloads.ts";
+import { bot, checkSuite, issueComment, issueOpened } from "../support/github-payloads.ts";
 import type { Service } from "../support/service.ts";
 import { issues, script, send, statusComments, thread, waitForState } from "../support/threads.ts";
 
@@ -87,8 +87,8 @@ test("a fold opened before the live stream connects stays open when the stream r
   await expect(implementer.locator('[data-event="tool"]')).toBeVisible();
 
   connect();
-  await send(service, issueComment(1, "Add the feature", 90, "Thanks"));
-  await expect(activities(page).filter({ hasText: "Thanks" })).toHaveCount(1, { timeout: 10_000 });
+  await send(service, issueComment(1, "Add the feature", 90, "Noted.", { author: bot }));
+  await expect(activities(page).filter({ hasText: "Noted." })).toHaveCount(1, { timeout: 30_000 });
   await expect(implementer.locator('[data-event="tool"]')).toBeVisible();
 });
 
@@ -102,7 +102,7 @@ test("a running agent's events stream into its open fold", async ({ page, servic
   await expect(implementer.locator("[data-event]")).toHaveText([/The fake implementer is looking around\./]);
 
   const done = activities(page).filter({ hasText: /^\S+ implementer ran: ok/ });
-  await expect(done.locator('[data-event="tool"]')).toBeVisible({ timeout: 15_000 });
+  await expect(done.locator('[data-event="tool"]')).toBeVisible({ timeout: 30_000 });
   await expect(done.locator("[data-summary]")).toContainText("**Implementation**");
 });
 
@@ -121,8 +121,8 @@ test("the timeline updates live as the thread moves on, without a reload", async
   await expect(activities(page).filter({ hasText: "implementer ran" })).toHaveCount(0);
 
   await send(service, issueComment(1, "Theme", 10, "Blue.", { issueBody: body }));
-  await expect(activities(page).filter({ hasText: "bob commented on #1" })).toHaveCount(1, { timeout: 15_000 });
-  await expect(activities(page).filter({ hasText: "implementation_reviewer ran: ok" })).toHaveCount(1, { timeout: 15_000 });
+  await expect(activities(page).filter({ hasText: "bob commented on #1" })).toHaveCount(1, { timeout: 30_000 });
+  await expect(activities(page).filter({ hasText: "implementation_reviewer ran: ok" })).toHaveCount(1, { timeout: 30_000 });
   await expect(activities(page).filter({ hasText: "is now waiting on user" })).toHaveCount(2);
 });
 

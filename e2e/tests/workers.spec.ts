@@ -51,8 +51,8 @@ test.describe("with one worker", () => {
 });
 
 test("the same webhook delivered to two instances creates one thread", async ({ page }) => {
-  const first = await startService({ env: instance(3) });
-  const second = await startService({ join: first, env: instance(3) });
+  const first = await startService({ env: instance(600) });
+  const second = await startService({ join: first, env: instance(600) });
   try {
     await seedRepo(first, healthyRepo);
     const delivery = issueOpened(1, "Once", "@chaudiere-bot once");
@@ -75,7 +75,7 @@ test("the same webhook delivered to two instances creates one thread", async ({ 
 });
 
 test("a killed instance's thread is resumed by another once its lease expires, on a fresh disk", async ({ page }) => {
-  const { first, second } = await busyFirst(page, 3);
+  const { first, second } = await busyFirst(page, 5);
   try {
     const owner = await ownerOf(page, second, "acme/app#1");
     await expect(owner).toHaveCount(1);
@@ -87,7 +87,7 @@ test("a killed instance's thread is resumed by another once its lease expires, o
     await expect(async () => {
       await workers(page, second);
       await expect(page.locator("[data-instance]")).toHaveCount(1, { timeout: 500 });
-    }).toPass({ timeout: 10_000 });
+    }).toPass({ timeout: 30_000 });
     expect(await page.locator("[data-instance]").getAttribute("data-instance")).not.toBe(killed);
   } finally {
     await second.stop();

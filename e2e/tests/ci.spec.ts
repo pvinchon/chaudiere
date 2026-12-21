@@ -59,7 +59,7 @@ test("CI that fails while the implementation is still being reviewed is fixed on
 
   await failCi(service, "chaudiere/1", "error: src/ci-ok.txt is missing");
   await send(service, checkSuite("chaudiere/1", "failure", sha(service, "chaudiere/1")));
-  await expect.poll(() => fixes(service), { timeout: 15_000 }).toBe(1);
+  await expect.poll(() => fixes(service), { timeout: 30_000 }).toBe(1);
   await waitForState(page, service, 1, "waiting_on_user", "merge");
 });
 

@@ -42,6 +42,6 @@ test("closing the issue mid-work cancels the thread and frees the worker, keepin
   await expect(async () => {
     await page.goto(`${service.url}/workers`);
     await expect(page.locator("[data-worker]")).toHaveCount(0, { timeout: 500 });
-  }).toPass({ timeout: 10_000 });
+  }).toPass({ timeout: 30_000 });
   await issues(page, service);
 });

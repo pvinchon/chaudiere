@@ -34,14 +34,14 @@ export async function waitForState(
     await issues(page, service, listing);
     await expect(thread(page, number)).toHaveAttribute("data-state", state, { timeout: 500 });
     if (stage) await expect(thread(page, number)).toHaveAttribute("data-stage", stage, { timeout: 500 });
-  }).toPass({ timeout: 15_000 });
+  }).toPass({ timeout: 60_000 });
 }
 
 export async function eventually(page: Page, service: Service, check: () => Promise<void>, listing: Listing = "issues") {
   await expect(async () => {
     await issues(page, service, listing);
     await check();
-  }).toPass({ timeout: 15_000 });
+  }).toPass({ timeout: 30_000 });
 }
 
 export const summaries = (page: Page, number: number) =>

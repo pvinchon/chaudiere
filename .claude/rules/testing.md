@@ -17,3 +17,4 @@ paths:
 - Test repos are public, so the recordings can show GitHub pages without signing in.
 - Every live test deletes what it created, pass or fail. The `live-setup` project sweeps this checkout's repos older than two hours, left by runs that died.
 - Live tests run one at a time (`--workers=1`), because the sweeper and, later, the App's single webhook URL are shared.
+- e2e time budgets are sized for a machine more loaded than CI (2 workers on 4 cores): before trusting a change to timing, leases or the live stream, run `make e2e ARGS="--repeat-each 3 --workers <cores>"`, one worker per core, and it must pass. Short leases in tests are at least 5 seconds, so a starved machine never lapses one by accident.

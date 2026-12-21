@@ -88,7 +88,7 @@ async fn main() {
         Some(fake) => router.with(fake),
         None => router,
     };
-    tokio::spawn(agents.clone().work());
+    let worker = tokio::spawn(agents.clone().work());
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
         .expect("cannot listen for SIGTERM");
     tokio::select! {
@@ -96,6 +96,8 @@ async fn main() {
         _ = terminate.recv() => {}
         _ = tokio::signal::ctrl_c() => {}
     }
+    worker.abort();
+    let _ = worker.await;
     agents.shut_down().await;
 }
 
