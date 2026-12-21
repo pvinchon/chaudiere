@@ -51,3 +51,22 @@ test("the metrics page splits time into agents working, waiting on a human, queu
     await service.stop();
   }
 });
+
+test("clicking a step in the time-split legend hides it and rescales the bars", async ({ page, service }) => {
+  await send(service, issueOpened(1, "First", "@chaudiere-bot first"));
+  await waitForState(page, service, 1, "waiting_on_user", "merge");
+
+  await page.goto(`${service.url}/metrics`);
+  const tester = page.locator('[data-metrics="acme/app#1"] [data-seg="tester"]');
+  const toggle = page.locator('[data-toggle="tester"]');
+  await expect(tester).toBeVisible();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(tester).toBeHidden();
+  await expect(page.locator('[data-metrics="overall"] [data-seg="tester"]')).toBeHidden();
+
+  await toggle.click();
+  await expect(tester).toBeVisible();
+});

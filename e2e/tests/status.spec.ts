@@ -31,7 +31,9 @@ test("one status comment on the issue is edited through every step, with what it
   await waitForState(page, service, 1, "waiting_on_user", "merge");
   await statusShows(page, service, 1, "chaudiere: needs review");
   await expect(statusComments(page, 1)).toHaveCount(1);
+  await issues(page, service, "pulls");
   await expect(statusComments(page, 1000)).toHaveCount(1);
+  await issues(page, service);
   await expect(botComments(page, 1)).toHaveText([/Which colour\?/, /Blue it is\./]);
 });
 

@@ -17,6 +17,7 @@ test("a CI failure on the bot's PR is fixed from the logs, and green CI leaves i
   await send(service, checkSuite("chaudiere/1", "failure", sha(service, "chaudiere/1")));
   await expect.poll(() => fixes(service)).toBe(1);
   await waitForState(page, service, 1, "waiting_on_user", "merge");
+  await issues(page, service, "pulls");
   await expect(statusComments(page, 1000)).toContainText(
     "Latest: **CI fix**: The logs said: error: src/ci-ok.txt is missing",
   );

@@ -18,11 +18,11 @@ test("asked on someone else's PR without an ask, the bot asks what to do, then a
     ],
   });
   await send(service, issueComment(number, "Their feature", 80, `@chaudiere-bot${steps}`, { onPullRequest: true }));
-  await waitForState(page, service, number, "waiting_on_user", "interviewer");
+  await waitForState(page, service, number, "waiting_on_user", "interviewer", "pulls");
   await expect(botComments(page, number).last()).toContainText("What do you want me to do?");
 
   await send(service, issueComment(number, "Their feature", 81, "Add tests and handle the empty case.", { onPullRequest: true }));
-  await waitForState(page, service, number, "waiting_on_user", "merge");
+  await waitForState(page, service, number, "waiting_on_user", "merge", "pulls");
 
   expect(commits(service, "main..their-feature")).toEqual(["Implement #1000", "Add tests for #1000", "Human work"]);
   expect(sha(service, "their-feature~2")).toBe(theirs);
@@ -41,7 +41,7 @@ test("a failing CI run on someone else's PR the bot was never asked about is lef
   await send(service, pullRequestOpened(number, "Their feature"));
   await send(service, checkSuite("their-feature", "failure", sha(service, "their-feature")));
   await page.waitForTimeout(1_000);
-  await issues(page, service);
+  await issues(page, service, "pulls");
   await expect(thread(page, number)).toHaveCount(0);
   expect(commits(service, "main..their-feature")).toEqual(["Human work"]);
 });

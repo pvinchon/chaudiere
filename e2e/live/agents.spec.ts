@@ -35,7 +35,7 @@ test("mentioning the bot on GitHub gets the interviewer's reply from Claude, on 
     await expect
       .poll(async () => (await statuses(repo, issue.number)).length, { timeout: 60_000, intervals: [3_000] })
       .toBe(1);
-    await page.goto(`${service.url}/issues`);
+    await page.goto(`${service.url}/issues?status=all`);
     const thread = page.locator(`[data-issue="${org}/${repo}#${issue.number}"]`).locator("[data-thread]");
     expect(await thread.getAttribute("data-state"), `${await thread.getAttribute("title")}`).not.toBe("crashed");
     await page.goto(`https://github.com/${org}/${repo}/issues/${issue.number}`);

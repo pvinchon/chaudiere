@@ -17,7 +17,7 @@ test("an issue and its comment opened on GitHub appear on the dashboard", async 
 
     const row = page.locator(`[data-issue="${org}/${repo}#${issue.number}"]`);
     await expect(async () => {
-      await page.goto(`${service.url}/issues`);
+      await page.goto(`${service.url}/issues?status=all`);
       await expect(row).toContainText("Webhooks reach the dashboard", { timeout: 1_000 });
       await expect(row.locator(`[data-comment="github:${comment.id}"]`)).toContainText("And so do comments", {
         timeout: 1_000,

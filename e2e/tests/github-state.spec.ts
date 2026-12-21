@@ -26,6 +26,7 @@ test("issues, pull requests and comments appear on the dashboard", async ({ page
   await expect(issue).toContainText("Login is broken");
   await expect(issue.locator('[data-comment="github:11"]')).toContainText("Happens on Safari too");
 
+  await page.getByRole("link", { name: "PRs" }).click();
   const pull = page.locator('[data-issue="acme/app#2"]');
   await expect(pull).toContainText("Pull request");
   await expect(pull.locator('[data-comment="github:21"]')).toContainText("Ready for review");
@@ -39,8 +40,8 @@ test("the same delivery arriving twice is stored once", async ({ page, service }
   expect(first.text).toBe("stored");
   expect(second.text).toBe("duplicate");
 
-  await page.goto(`${service.url}/deliveries`);
-  await expect(page.locator(`[data-delivery="${first.delivery}"]`)).toHaveCount(1);
+  await page.goto(`${service.url}/issues`);
+  await expect(page.locator('[data-issue="acme/app#3"]')).toHaveCount(1);
 });
 
 test("a request with a bad signature is rejected and stores nothing", async ({ page, service }) => {
@@ -58,8 +59,6 @@ test("a request with a bad signature is rejected and stores nothing", async ({ p
 
   await page.goto(`${service.url}/issues`);
   await expect(page.locator('[data-issue="acme/app#4"]')).toHaveCount(0);
-  await page.goto(`${service.url}/deliveries`);
-  await expect(page.locator('[data-delivery="forged"]')).toHaveCount(0);
 });
 
 test("a comment deleted on GitHub leaves the dashboard, so no agent reads it", async ({ page, service }) => {

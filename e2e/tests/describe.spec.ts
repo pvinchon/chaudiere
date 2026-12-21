@@ -42,7 +42,7 @@ test("on someone else's PR the bot's section is appended after their description
   await send(service, pullRequestOpened(number, "Their feature"));
   const steps = script({ interviewer: [{ action: "start", comment: "Adding the tests." }] });
   await send(service, issueComment(number, "Their feature", 80, `@chaudiere-bot add tests${steps}`, { onPullRequest: true }));
-  await waitForState(page, service, number, "waiting_on_user", "merge");
+  await waitForState(page, service, number, "waiting_on_user", "merge", "pulls");
 
   const [pull] = await pulls(service);
   expect(pull).toMatchObject({ draft: false, body: `Their description.\n\n${section(described)}` });

@@ -18,7 +18,10 @@ use topcoat::{
     view::{View, ViewExt, component, view},
 };
 
-use crate::agents::Agents;
+use crate::{
+    agents::Agents,
+    dashboard::{pill, status_of},
+};
 
 pub struct Item {
     pub key: String,
@@ -139,17 +142,20 @@ pub async fn items(db: &Db, thread: &Thread) -> anyhow::Result<Vec<Item>> {
 #[component]
 async fn head(cx: &Cx, item: &Item) -> Result<impl View> {
     Ok(view! {
-        <div id=(format!("{}-head", item.key)) class="flex gap-3 text-sm">
-            <time class="text-stone-500" datetime=(item.at.to_string())>
+        <div id=(format!("{}-head", item.key)) class="flex flex-wrap gap-x-3 text-sm">
+            <time
+                class="font-mono text-xs leading-5 text-[#6b7280]"
+                datetime=(item.at.to_string())
+            >
                 (item.at.strftime("%H:%M:%S").to_string())
             </time>
             " "
-            <span class="font-medium">(&item.who)</span>
+            <span class="font-medium text-[#111827]">(&item.who)</span>
             " "
             <span>(&item.what)</span>
             if let Some(summary) = &item.summary {
                 " "
-                <span data-summary=(summary) class="text-stone-600">(summary)</span>
+                <span data-summary=(summary) class="text-[#6b7280]">(summary)</span>
             }
         </div>
     })
@@ -165,13 +171,13 @@ async fn event(cx: &Cx, event: &RunEvent) -> Result<impl View> {
             if let Some(name) = &event.name {
                 <span class="font-mono font-medium">(name)</span>
             }
-            <pre class="whitespace-pre-wrap text-stone-700">(shown)</pre>
+            <pre class="whitespace-pre-wrap text-[#111827]">(shown)</pre>
             if let Some(rest) = rest {
                 <details>
-                    <summary class="cursor-pointer text-stone-500">
+                    <summary class="cursor-pointer text-[#6b7280]">
                         (format!("{} more lines", lines.len() - SHOWN_LINES))
                     </summary>
-                    <pre class="whitespace-pre-wrap text-stone-700">(rest)</pre>
+                    <pre class="whitespace-pre-wrap text-[#111827]">(rest)</pre>
                 </details>
             }
         </li>
@@ -181,15 +187,11 @@ async fn event(cx: &Cx, event: &RunEvent) -> Result<impl View> {
 #[component]
 async fn entry(cx: &Cx, item: &Item) -> Result<impl View> {
     Ok(view! {
-        <li
-            id=(&item.key)
-            data-activity=(&item.key)
-            class="border-l border-stone-200 pl-4"
-        >
+        <li id=(&item.key) data-activity=(&item.key) class="pl-4">
             head(item: item)
             if let Some(detail) = &item.detail {
                 <details class="mt-1 text-sm">
-                    <summary class="cursor-pointer text-stone-600">
+                    <summary class="cursor-pointer text-[#6b7280]">
                         (detail
                             .lines()
                             .next()
@@ -198,12 +200,12 @@ async fn entry(cx: &Cx, item: &Item) -> Result<impl View> {
                             .take(120)
                             .collect::<String>())
                     </summary>
-                    <pre class="mt-1 whitespace-pre-wrap text-stone-700">(detail)</pre>
+                    <pre class="mt-1 whitespace-pre-wrap text-[#111827]">(detail)</pre>
                 </details>
             }
             if let Some((step, events)) = &item.run {
                 <details class="mt-1">
-                    <summary class="cursor-pointer text-sm text-stone-600">
+                    <summary class="cursor-pointer text-sm text-[#6b7280]">
                         "the run"
                     </summary>
                     <ol id=(format!("run-{step}")) class="mt-1 space-y-2">
@@ -220,7 +222,7 @@ async fn entry(cx: &Cx, item: &Item) -> Result<impl View> {
 #[component]
 async fn list(cx: &Cx, items: &[Item]) -> Result<impl View> {
     Ok(view! {
-        <ol id="timeline" class="mt-6 space-y-3">
+        <ol id="timeline" class="mt-8 space-y-3">
             for item in items {
                 entry(item: item)
             }
@@ -256,26 +258,44 @@ async fn timeline(cx: &Cx) -> Result<impl View> {
             ))
         ></script>
         <main
-            class="mx-auto max-w-4xl px-6 py-10"
+            class="px-4 pb-16 pt-8"
             data-thread=(thread.id)
             data-init=(format!("@get('/threads/{id}/live')"))
         >
-            <h1 class="text-2xl font-semibold">
-                if let Some(issue) = &issue {
-                    <a href=(&issue.url)>(&issue.title)</a>
-                }
-                " "
-                <span class="text-stone-500">(&thread.issue_id)</span>
-            </h1>
-            <div class="mt-4 flex gap-3 text-sm" data-admin=(thread.id)>
-                for action in crate::admin::actions(thread.state) {
-                    <form
-                        method="post"
-                        action=(format!("/threads/{id}/{action}?back=thread"))
-                    >
-                        <button class="underline capitalize">(action)</button>
-                    </form>
-                }
+            <div class="flex items-start justify-between gap-6">
+                <div>
+                    <h1 class="text-2xl font-semibold tracking-tight">
+                        if let Some(issue) = &issue {
+                            (&issue.title)
+                        } else {
+                            (&thread.issue_id)
+                        }
+                    </h1>
+                    <div class="mt-2 flex items-center gap-3 text-[#6b7280]">
+                        <span class="font-mono text-xs">(&thread.issue_id)</span>
+                        pill(status: status_of(&thread, Timestamp::now()))
+                        <span class="text-xs">(&thread.stage)</span>
+                        if let Some(issue) = &issue {
+                            <a class="text-[#0066ff] hover:underline" href=(&issue.url)>
+                                "GitHub issue"
+                            </a>
+                        }
+                    </div>
+                </div>
+                <div class="flex gap-2" data-admin=(thread.id)>
+                    for action in crate::admin::actions(thread.state) {
+                        <form
+                            method="post"
+                            action=(format!("/threads/{id}/{action}?back=thread"))
+                        >
+                            <button
+                                class="h-8 rounded bg-[#f3f4f6] px-3 font-medium capitalize hover:bg-[#e5e7eb]"
+                            >
+                                (action)
+                            </button>
+                        </form>
+                    }
+                </div>
             </div>
             list(items: &items)
         </main>

@@ -1,7 +1,7 @@
 import { expect, test } from "../support/fixtures.ts";
 import { commits, files } from "../support/fake-host.ts";
 import { issueComment, issueOpened } from "../support/github-payloads.ts";
-import { botComments, script, send, issue, waitForState, statusComments, summaries } from "../support/threads.ts";
+import { botComments, issues, script, send, issue, waitForState, statusComments, summaries } from "../support/threads.ts";
 
 test("each build step is reviewed, and progress shows every verdict", async ({ page, service }) => {
   await send(service, issueOpened(1, "Add the feature", "@chaudiere-bot add the feature file"));
@@ -39,8 +39,10 @@ test("a rejected implementation is retried with the reviewer's reasons", async (
     "**Implementation review**: approved. Fixed.",
     "**Description**: written on #1000.",
   ]);
+  await issues(page, service, "pulls");
   await expect(statusComments(page, 1000)).toHaveCount(1);
   await expect(botComments(page, 1000)).toHaveCount(0);
+  await issues(page, service);
   await expect(botComments(page, 1)).toHaveCount(1);
   expect(commits(service, "main..chaudiere/1")).toEqual(["Implement #1", "Implement #1", "Add tests for #1"]);
 });

@@ -7,20 +7,22 @@ use topcoat::{
     view::{View, view},
 };
 
-use crate::agents::Agents;
+use crate::{agents::Agents, dashboard::heading};
 
 struct Busy {
     thread: i64,
     issue: String,
     issue_url: String,
     pull_url: String,
+    lease: String,
 }
 
 #[page("/workers")]
 async fn workers(cx: &Cx) -> Result<impl View> {
     let mut db = crate::db(cx);
     let lease = context::<Agents>(cx).pool.lease;
-    let alive_since = Timestamp::now() - lease;
+    let now = Timestamp::now();
+    let alive_since = now - lease;
     let mut instances: Vec<Instance> = Instance::all()
         .exec(&mut db)
         .await?
@@ -60,6 +62,9 @@ async fn workers(cx: &Cx) -> Result<impl View> {
                         issue: thread.issue_id.clone(),
                         issue_url: url(&thread.issue_id),
                         pull_url: pull,
+                        lease: thread.lease_until.map_or_else(String::new, |until| {
+                            format!("{}s left", (until - now).get_seconds().max(0))
+                        }),
                     }
                 })
                 .collect();
@@ -71,40 +76,81 @@ async fn workers(cx: &Cx) -> Result<impl View> {
         .filter(|thread| thread.state == ThreadState::Queued)
         .map(|thread| (thread.id, thread.issue_id.clone(), url(&thread.issue_id)))
         .collect();
+    let head = "px-4 py-3 font-semibold";
     Ok(view! {
-        <main class="mx-auto max-w-4xl px-6 py-10">
-            <h1 class="text-2xl font-semibold">"Workers"</h1>
+        <main class="px-4 pb-16 pt-8">
+            heading(title: "Workers", count: Some(rows.len()))
             for (instance, workers, running) in rows {
-                <section class="mt-6" data-instance=(&instance)>
-                    <h2 class="font-medium">(&instance)</h2>
-                    <ul class="mt-2 space-y-1 text-sm">
-                        for busy in &running {
-                            <li data-worker=(busy.thread) data-issue=(&busy.issue)>
-                                <a class="underline" href=(&busy.issue_url)>
-                                    (&busy.issue)
-                                </a>
-                                if !busy.pull_url.is_empty() {
-                                    ", "
-                                    <a class="underline" href=(&busy.pull_url)>"PR"</a>
-                                }
-                            </li>
-                        }
-                        for _ in running.len()..(workers as usize) {
-                            <li class="text-stone-500" data-idle="true">"Idle"</li>
-                        }
-                    </ul>
+                <section class="mb-10" data-instance=(&instance)>
+                    <h2 class="mb-2 font-mono text-xs text-[#6b7280]">(&instance)</h2>
+                    <table class="w-full border-collapse text-left">
+                        <thead>
+                            <tr class="text-xs uppercase tracking-wider text-[#6b7280]">
+                                <th class=(head)>"Slot"</th>
+                                <th class=(head)>"Working on"</th>
+                                <th class=(head)>"Lease"</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            for busy in &running {
+                                <tr
+                                    class="h-12 hover:bg-[#f9fafb]"
+                                    data-worker=(busy.thread)
+                                    data-issue=(&busy.issue)
+                                >
+                                    <td class="px-4 py-3">"Busy"</td>
+                                    <td class="px-4 py-3">
+                                        <a
+                                            class="text-[#0066ff] hover:underline"
+                                            href=(&busy.issue_url)
+                                        >
+                                            (&busy.issue)
+                                        </a>
+                                        if !busy.pull_url.is_empty() {
+                                            " "
+                                            <a
+                                                class="text-[#0066ff] hover:underline"
+                                                href=(&busy.pull_url)
+                                            >
+                                                "PR"
+                                            </a>
+                                        }
+                                    </td>
+                                    <td class="px-4 py-3 text-[#6b7280]">(&busy.lease)</td>
+                                </tr>
+                            }
+                            for _ in running.len()..(workers as usize) {
+                                <tr class="h-12 text-[#6b7280]" data-idle="true">
+                                    <td class="px-4 py-3">"Idle"</td>
+                                    <td class="px-4 py-3"></td>
+                                    <td class="px-4 py-3"></td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
                 </section>
             }
-            <section class="mt-6">
-                <h2 class="font-medium">"Queued"</h2>
-                <ul class="mt-2 space-y-1 text-sm">
+            <h2 class="mb-2 text-lg font-semibold">"Queued"</h2>
+            <table class="w-full border-collapse text-left">
+                <tbody>
                     for (thread, issue, issue_url) in &queued {
-                        <li data-queued=(*thread) data-issue=(issue)>
-                            <a class="underline" href=(issue_url)>(issue)</a>
-                        </li>
+                        <tr
+                            class="h-12 hover:bg-[#f9fafb]"
+                            data-queued=(*thread)
+                            data-issue=(issue)
+                        >
+                            <td class="px-4 py-3">
+                                <a class="text-[#0066ff] hover:underline" href=(issue_url)>
+                                    (issue)
+                                </a>
+                            </td>
+                        </tr>
                     }
-                </ul>
-            </section>
+                </tbody>
+            </table>
+            if queued.is_empty() {
+                <p class="py-4 text-[#6b7280]">"Nothing queued."</p>
+            }
         </main>
     })
 }

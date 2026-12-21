@@ -2,7 +2,6 @@
 paths:
   - "platform/codehost/**"
   - "apps/service/src/fake.rs"
-  - "apps/service/src/repos.rs"
 ---
 
 # Code host

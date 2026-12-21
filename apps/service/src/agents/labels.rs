@@ -6,7 +6,7 @@ use jiff::Timestamp;
 
 use super::{Agents, INTERVIEWER, MERGE};
 
-pub(super) fn state_label(thread: &Thread, now: Timestamp) -> Option<&'static str> {
+pub fn state_label(thread: &Thread, now: Timestamp) -> Option<&'static str> {
     Some(match thread.state {
         ThreadState::Queued => "queued",
         ThreadState::Running if thread.lease_until.is_none_or(|until| until < now) => "queued",

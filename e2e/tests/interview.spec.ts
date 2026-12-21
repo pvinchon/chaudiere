@@ -29,7 +29,7 @@ test("an unclear issue gets one question at a time, then starts after confirmati
 
   await send(service, issueComment(1, "Dark mode", 13, "Yes, go"));
   await waitForState(page, service, 1, "waiting_on_user", "merge");
-  await expect(botComments(page, 1).nth(3)).toContainText("Starting.");
+  await expect(botComments(page, 1).last()).toContainText("Starting.");
 });
 
 test("an obvious issue starts straight away", async ({ page, service }) => {

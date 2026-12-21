@@ -1,7 +1,7 @@
 import { expect, test } from "../support/fixtures.ts";
 import { commits, pulls, reactions } from "../support/fake-host.ts";
 import { issueComment, issueOpened, owner, reviewComment } from "../support/github-payloads.ts";
-import { botComments, eventually, script, send, issue, waitForState } from "../support/threads.ts";
+import { botComments, eventually, issues, script, send, issue, waitForState } from "../support/threads.ts";
 
 test("a mention on the bot's PR steers the work, continuing the session on the same PR", async ({ page, service }) => {
   await send(service, issueOpened(1, "Add the feature", "@chaudiere-bot add the feature file"));
@@ -22,6 +22,7 @@ test("a mention on the bot's PR steers the work, continuing the session on the s
     "Implement #1",
     "Add tests for #1",
   ]);
+  await issues(page, service, "pulls");
   const reply = botComments(page, pull.number).filter({ hasText: "Fake agent on" });
   await expect(reply).toContainText("turn 2 of this session");
   await expect(issue(page, pull.number).locator("[data-thread]")).toHaveCount(0);
@@ -41,11 +42,13 @@ test("a question asked on the PR is answered there, and the answer resumes the w
 
   await send(service, issueComment(pull.number, pull.title, 71, "@chaudiere-bot handle the empty case", { onPullRequest: true }));
   await waitForState(page, service, 1, "waiting_on_user", "interviewer");
+  await issues(page, service, "pulls");
   await expect(botComments(page, pull.number).last()).toContainText("Should the empty case return nothing or fail?");
 
   await send(service, issueComment(pull.number, pull.title, 72, "Return nothing.", { onPullRequest: true }));
   await expect.poll(() => commits(service, "main..chaudiere/1").length).toBe(4);
   await waitForState(page, service, 1, "waiting_on_user", "merge");
+  await issues(page, service, "pulls");
   await expect(botComments(page, pull.number).filter({ hasText: "Returning nothing, starting." })).toHaveCount(1);
 });
 
@@ -65,6 +68,7 @@ test("a post that needs no work leaves the PR waiting for review, without a repl
   await send(service, issueOpened(1, "Add the feature", `@chaudiere-bot add the feature file${quiet}`));
   await waitForState(page, service, 1, "waiting_on_user", "merge");
   const [pull] = await pulls(service);
+  await issues(page, service, "pulls");
   const replies = await botComments(page, pull.number).count();
 
   await send(service, issueComment(pull.number, pull.title, 72, "Thanks, looks good to me", { onPullRequest: true }));
@@ -75,6 +79,7 @@ test("a post that needs no work leaves the PR waiting for review, without a repl
     ),
   );
   await waitForState(page, service, 1, "waiting_on_user", "merge");
+  await issues(page, service, "pulls");
   await expect(botComments(page, pull.number)).toHaveCount(replies);
   expect(commits(service, "main..chaudiere/1")).toHaveLength(2);
 });

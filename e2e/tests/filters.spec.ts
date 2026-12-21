@@ -3,9 +3,9 @@ import { merge, pulls } from "../support/fake-host.ts";
 import { issueClosed, issueOpened, pullRequestMerged } from "../support/github-payloads.ts";
 import { healthyRepo, seedRepo } from "../support/fake-host.ts";
 import { startService } from "../support/service.ts";
-import { script, send, thread, issue, waitForState } from "../support/threads.ts";
+import { script, send, thread, issue, waitForState, applyFilter } from "../support/threads.ts";
 
-test("each quick filter shows exactly the issues whose thread is in that state, and every thread keeps its history", async ({
+test("each status filter shows exactly the issues whose thread has that status, and every thread keeps its history", async ({
   page,
 }) => {
   const service = await startService({ env: { WORKERS: "8", POLL_MS: "100" } });
@@ -39,24 +39,23 @@ test("each quick filter shows exactly the issues whose thread is in that state, 
     await waitForState(page, service, 8, "done");
 
     const expected: Record<string, number[]> = {
-      active: [1],
-      waiting_on_user: [2],
-      blocked: [3],
-      crashed: [5],
-      out_of_tokens: [6],
+      working: [1],
+      "needs interview": [2],
+      stuck: [3, 5],
+      "needs admin": [6],
       cancelled: [7],
       done: [8],
     };
     for (const [filter, numbers] of Object.entries(expected)) {
       await page.goto(`${service.url}/issues`);
-      await page.locator(`[data-filter="${filter}"]`).click();
-      await expect(page.locator(`[data-filter="${filter}"]`)).toHaveAttribute("aria-current", "page");
+      await applyFilter(page, { status: filter });
+      await expect(page.locator('[data-filters] select[name="status"]')).toHaveValue(filter);
       const issueIssues = page.locator('[data-issue^="acme/app#"]').filter({ has: page.locator("[data-thread]") });
       await expect(issueIssues).toHaveCount(numbers.length);
       for (const number of numbers) await expect(issue(page, number)).toHaveCount(1);
     }
 
-    await page.locator('[data-filter="all"]').click();
+    await applyFilter(page, {});
     for (const number of [1, 2, 3, 5, 6, 7, 8]) await expect(thread(page, number)).toHaveCount(1);
     const history = await issue(page, 7).locator("[data-history]").evaluateAll((items) =>
       items.map((item) => item.getAttribute("data-history")),

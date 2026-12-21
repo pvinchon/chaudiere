@@ -21,7 +21,7 @@ test("two copies run side by side from two worktrees", async ({ page }) => {
     expect(new Set(worktrees.map(repoPrefixFor)).size).toBe(2);
     for (const copy of copies) {
       await page.goto(copy.url);
-      await expect(page.getByRole("heading", { name: "Chaudiere" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Threads" })).toBeVisible();
     }
     const health = await Promise.all(copies.map((copy) => fetch(`${copy.url}/health`).then((r) => r.status)));
     expect(health).toEqual([200, 200]);

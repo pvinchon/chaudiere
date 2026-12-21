@@ -27,13 +27,13 @@ test("on a human's PR the bot was asked to help with, it merges main in without 
   const number = await humanPull(service, "their-feature", "Their feature", { "src/theirs.txt": "theirs\n" });
   await send(service, pullRequestOpened(number, "Their feature"));
   await send(service, issueComment(number, "Their feature", 90, "@chaudiere-bot add tests", { onPullRequest: true }));
-  await waitForState(page, service, number, "waiting_on_user", "merge");
+  await waitForState(page, service, number, "waiting_on_user", "merge", "pulls");
   const before = sha(service, "their-feature");
 
   await push(service, "main", { "src/theirs.txt": "main's version\n" });
   await send(service, checkSuite("main", "success"));
   await expect.poll(() => isAncestor(service, "main", "their-feature")).toBe(true);
-  await waitForState(page, service, number, "waiting_on_user", "merge");
+  await waitForState(page, service, number, "waiting_on_user", "merge", "pulls");
 
   expect(isAncestor(service, before, "their-feature")).toBe(true);
   expect(commits(service, "main..their-feature")[0]).toBe("Merge remote-tracking branch 'origin/main' into their-feature");

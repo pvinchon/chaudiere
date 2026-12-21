@@ -6,7 +6,7 @@ mod inbox;
 mod issues;
 mod metrics;
 mod proxy;
-mod repos;
+mod threads;
 mod timeline;
 mod webhooks;
 mod workers;

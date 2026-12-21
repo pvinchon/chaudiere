@@ -16,6 +16,8 @@ mod build;
 mod labels;
 mod status;
 
+pub use labels::state_label;
+
 pub const INTERVIEWER: &str = "interviewer";
 pub const TESTER: &str = "tester";
 pub const IMPLEMENTER: &str = "implementer";
