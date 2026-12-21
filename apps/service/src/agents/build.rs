@@ -1,3 +1,4 @@
+use anyhow::Context;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -8,8 +9,8 @@ use jiff::Timestamp;
 use serde::Deserialize;
 
 use super::{
-    Agents, Built, CI_FIXER, Decision, IMPLEMENTATION_REVIEWER, IMPLEMENTER, MERGE, PLANNER,
-    REBASER, TEST_REVIEWER, TESTER, Work, plan_of, run,
+    Agents, Built, CI_FIXER, DESCRIBER, Decision, IMPLEMENTATION_REVIEWER, IMPLEMENTER, MERGE,
+    PLANNER, REBASER, TEST_REVIEWER, TESTER, Work, plan_of, run,
 };
 
 const DIFF_LIMIT: usize = 60_000;
@@ -20,6 +21,11 @@ struct Checkout {
     base: String,
     branch: String,
     missing: Vec<codehost::Check>,
+}
+
+#[derive(Deserialize)]
+struct Described {
+    description: String,
 }
 
 #[derive(Deserialize)]
@@ -51,6 +57,7 @@ fn title_of(agent: &str) -> &'static str {
         IMPLEMENTER => "Implementation",
         TEST_REVIEWER => "Test review",
         CI_FIXER => "CI fix",
+        DESCRIBER => "Description",
         _ => "Implementation review",
     }
 }
@@ -304,11 +311,9 @@ impl Agents {
         Ok(())
     }
 
-    pub(super) async fn review(&self, context: &Work<'_>, agent: &str) -> anyhow::Result<()> {
-        let checkout = self.checkout(context).await?;
-        let work = &checkout.work;
+    async fn diff(&self, checkout: &Checkout) -> anyhow::Result<String> {
         let range = format!("origin/{}...HEAD", checkout.base);
-        let mut diff = self.git(work, &["diff", &range]).await?;
+        let mut diff = self.git(&checkout.work, &["diff", &range]).await?;
         if diff.len() > DIFF_LIMIT {
             let mut end = DIFF_LIMIT;
             while !diff.is_char_boundary(end) {
@@ -317,6 +322,67 @@ impl Agents {
             diff.truncate(end);
             diff.push_str("\n[diff truncated; inspect the branch for the rest]");
         }
+        Ok(diff)
+    }
+
+    pub(super) async fn describe(&self, context: &Work<'_>) -> anyhow::Result<()> {
+        let thread = context.thread;
+        let pull = thread
+            .pull
+            .context("there is no pull request to describe")? as u64;
+        let checkout = self.checkout(context).await?;
+        let work = &checkout.work;
+        let diff = self.diff(&checkout).await?;
+        let mut db = self.db.clone();
+        let mut steps = Step::filter_by_thread_id(thread.id).exec(&mut db).await?;
+        steps.sort_by_key(|step| step.id);
+        let done: Vec<String> = steps
+            .into_iter()
+            .filter_map(|step| step.summary)
+            .map(|summary| format!("- {summary}"))
+            .collect();
+        let request = format!(
+            "Describe pull request #{pull}, branch {} against {}. What each step did:\n\n{}\n\nThe diff:\n\n```diff\n{diff}\n```",
+            checkout.branch,
+            checkout.base,
+            done.join("\n")
+        );
+        let tooled = Work {
+            path: Some(self.toolchain(work).await?),
+            ..context.clone()
+        };
+        let described: Described = self.converse(&tooled, DESCRIBER, Some(request)).await?;
+        self.git(work, &["reset", "-q", "--hard"]).await?;
+        self.git(work, &["clean", "-q", "-fd"]).await?;
+        let own = context.issue.kind == IssueKind::Issue;
+        let section = if own {
+            format!(
+                "Part of #{}.\n\n{}",
+                context.issue.number, described.description
+            )
+        } else {
+            described.description
+        };
+        self.code_host
+            .describe_pull(&context.repo, pull, &section)
+            .await?;
+        if own {
+            self.code_host.ready_pull(&context.repo, pull).await?;
+        }
+        self.progress(
+            context,
+            &checkout,
+            &format!("**Description**: written on #{pull}."),
+        )
+        .await?;
+        let (state, stage) = self.ready_to_merge(thread.id, work).await?;
+        self.set(thread.id, state, Some(stage)).await
+    }
+
+    pub(super) async fn review(&self, context: &Work<'_>, agent: &str) -> anyhow::Result<()> {
+        let checkout = self.checkout(context).await?;
+        let work = &checkout.work;
+        let diff = self.diff(&checkout).await?;
         let tooled = Work {
             path: Some(self.toolchain(work).await?),
             ..context.clone()
@@ -347,7 +413,7 @@ impl Agents {
         let (state, stage) = if agent == TEST_REVIEWER {
             (ThreadState::Queued, IMPLEMENTER)
         } else {
-            self.ready_to_merge(context.thread.id, work).await?
+            (ThreadState::Queued, DESCRIBER)
         };
         let mut db = self.db.clone();
         Thread::filter_by_id(context.thread.id)
@@ -555,11 +621,7 @@ impl Agents {
                         &checkout.branch,
                         &checkout.base,
                         &title,
-                        &format!(
-                            "Part of #{}.\n\nOpened by {}.",
-                            context.issue.number,
-                            self.bot_login(),
-                        ),
+                        &codehost::with_section("", &format!("Part of #{}.", context.issue.number)),
                     )
                     .await?;
                 Issue::upsert_by_id(format!("{}#{}", context.issue.repo, opened.number))

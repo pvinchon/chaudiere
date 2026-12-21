@@ -13,7 +13,7 @@ export async function seedRepo(service: Service, paths: string[], owner = "acme"
 
 export const healthyRepo = ["mise.toml", ".github/workflows/ci.yml", "README.md"];
 
-export async function pulls(service: Service): Promise<{ number: number; head: string; base: string; title: string }[]> {
+export async function pulls(service: Service): Promise<{ number: number; head: string; base: string; title: string; body: string; draft: boolean }[]> {
   return (await fetch(`${service.url}/_fake/pulls`)).json();
 }
 

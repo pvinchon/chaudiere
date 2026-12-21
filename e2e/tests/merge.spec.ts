@@ -1,6 +1,6 @@
 import { expect, test } from "../support/fixtures.ts";
 import { closedIssues, commits, merge, pulls } from "../support/fake-host.ts";
-import { bot, issueComment, issueOpened, pullRequestMerged } from "../support/github-payloads.ts";
+import { bot, issueClosed, issueComment, issueOpened, pullRequestMerged } from "../support/github-payloads.ts";
 import { botComments, script, send, thread, issue, issues, waitForState } from "../support/threads.ts";
 
 test("merging a single-PR issue's pull request closes the issue", async ({ page, service }) => {
@@ -28,6 +28,19 @@ test("a comment whose webhook shows the PR closed before the merge webhook arriv
   await send(service, pullRequestMerged(pull.number, pull.title, pull.head));
   await waitForState(page, service, 1, "done");
   await expect(botComments(page, 1).last()).toContainText("All merged, so this issue is done.");
+});
+
+test("the issue's close webhook, landing while the planner that closed it still runs, does not cancel the thread", async ({ page, service }) => {
+  const slow = script({ slow: { planner: { port: service.port, ms: 3_000 } } });
+  await send(service, issueOpened(1, "Add the feature", `@chaudiere-bot add the feature file${slow}`));
+  await waitForState(page, service, 1, "waiting_on_user", "merge");
+  const [pull] = await pulls(service);
+
+  await merge(service, pull.number);
+  await send(service, pullRequestMerged(pull.number, pull.title, pull.head));
+  await waitForState(page, service, 1, "running", "planner");
+  await send(service, issueClosed(1, "Add the feature"));
+  await waitForState(page, service, 1, "done");
 });
 
 test("a two-step plan opens the second PR after the first merges, and closes the issue after the second", async ({

@@ -13,17 +13,18 @@ test("after the interview a PR is opened with test and implementation commits an
   expect(files(service, "chaudiere/1")).toEqual(expect.arrayContaining(["tests/feature.test.sh", "src/feature.txt"]));
 
   await expect(thread(page, 1).locator("[data-pull]")).toHaveText(`PR #${pull.number}`);
-  await expect(issue(page, 1).locator("[data-step]")).toHaveText(["interviewer", "tester", "test_reviewer", "implementer", "implementation_reviewer"]);
+  await expect(issue(page, 1).locator("[data-step]")).toHaveText(["interviewer", "tester", "test_reviewer", "implementer", "implementation_reviewer", "describer"]);
   await expect(statusComments(page, 1)).toHaveCount(1);
   await expect(statusComments(page, 1)).toContainText(`Pull request: #${pull.number}`);
   await expect(statusComments(page, pull.number)).toHaveCount(1);
-  await eventually(page, service, () => expect(statusComments(page, pull.number)).toContainText("Latest: **Implementation review**: approved.", { timeout: 500 }));
+  await eventually(page, service, () => expect(statusComments(page, pull.number)).toContainText(`Latest: **Description**: written on #${pull.number}.`, { timeout: 500 }));
   await expect(botComments(page, pull.number)).toHaveCount(0);
   expect(await summaries(page, 1)).toEqual([
     "**Tests**: The fake tester wrote tests/feature.test.sh.",
     "**Test review**: approved. The tests cover the goal.",
     "**Implementation**: The fake implementer wrote src/feature.txt.",
     "**Implementation review**: approved. The change meets the goal.",
+    `**Description**: written on #${pull.number}.`,
   ]);
 });
 
@@ -33,9 +34,8 @@ test("an implementer with nothing left to change hands over to the implementatio
   await waitForState(page, service, 1, "waiting_on_user", "merge");
 
   expect(commits(service, "main..chaudiere/1")).toEqual(["Add tests for #1"]);
-  await expect(issue(page, 1).locator("[data-step]")).toHaveText(["interviewer", "tester", "test_reviewer", "implementer", "implementation_reviewer"]);
-  const [pull] = await pulls(service);
-  await eventually(page, service, () => expect(statusComments(page, pull.number)).toContainText("The change meets the goal.", { timeout: 500 }));
+  await expect(issue(page, 1).locator("[data-step]")).toHaveText(["interviewer", "tester", "test_reviewer", "implementer", "implementation_reviewer", "describer"]);
+  expect(await summaries(page, 1)).toContain("**Implementation review**: approved. The change meets the goal.");
 });
 
 test.describe("in a bare repo", () => {

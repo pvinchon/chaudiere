@@ -85,6 +85,7 @@ const answers = {
   test_reviewer: () => script.test_reviewer?.[turn - 1] ?? { approved: true, reasons: "The tests cover the goal." },
   implementation_reviewer: () =>
     script.implementation_reviewer?.[turn - 1] ?? { approved: true, reasons: "The change meets the goal." },
+  describer: () => script.describer?.[turn - 1] ?? { description: `## What and why\n\nThe fake describer read ${prompt.includes("```diff") ? "the diff" : "no diff"}.` },
 };
 
 function build(role, files) {

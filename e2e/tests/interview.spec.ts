@@ -36,5 +36,5 @@ test("an obvious issue starts straight away", async ({ page, service }) => {
   await send(service, issueOpened(2, "Fix typo", "@chaudiere-bot fix the typo 'teh' in the README"));
   await waitForState(page, service, 2, "waiting_on_user", "merge");
   await expect(botComments(page, 2).first()).toContainText("Clear enough, starting.");
-  await expect(issue(page, 2).locator("[data-step]")).toHaveText(["interviewer", "tester", "test_reviewer", "implementer", "implementation_reviewer"]);
+  await expect(issue(page, 2).locator("[data-step]")).toHaveText(["interviewer", "tester", "test_reviewer", "implementer", "implementation_reviewer", "describer"]);
 });

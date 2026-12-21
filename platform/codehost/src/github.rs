@@ -176,12 +176,18 @@ impl GitHub {
         body: &str,
     ) -> anyhow::Result<Pull> {
         let client = self.installation_for(repo).await?;
-        let opened: OpenedPull = client
-            .post(
-                format!("/repos/{}/{}/pulls", repo.owner, repo.name),
-                Some(&serde_json::json!({ "title": title, "head": head, "base": base, "body": body })),
-            )
-            .await?;
+        let route = format!("/repos/{}/{}/pulls", repo.owner, repo.name);
+        let pull = serde_json::json!({ "title": title, "head": head, "base": base, "body": body });
+        let mut draft = pull.clone();
+        draft["draft"] = true.into();
+        let opened: OpenedPull = match client.post(route.clone(), Some(&draft)).await {
+            Err(octocrab::Error::GitHub { source, .. })
+                if source.status_code.as_u16() == 422 && source.message.contains("raft") =>
+            {
+                client.post(route, Some(&pull)).await?
+            }
+            opened => opened?,
+        };
         Ok(Pull {
             number: opened.number,
             url: opened.html_url,
@@ -200,6 +206,45 @@ impl GitHub {
             .as_str()
             .map(str::to_owned)
             .context("the pull request has no head branch")
+    }
+
+    pub async fn describe_pull(
+        &self,
+        repo: &Repo,
+        number: u64,
+        section: &str,
+    ) -> anyhow::Result<()> {
+        let client = self.installation_for(repo).await?;
+        let route = format!("/repos/{}/{}/pulls/{number}", repo.owner, repo.name);
+        let pull: serde_json::Value = client.get(route.clone(), None::<&()>).await?;
+        let body = crate::with_section(pull["body"].as_str().unwrap_or_default(), section);
+        let _: serde_json::Value = client
+            .patch(route, Some(&serde_json::json!({ "body": body })))
+            .await?;
+        Ok(())
+    }
+
+    pub async fn ready_pull(&self, repo: &Repo, number: u64) -> anyhow::Result<()> {
+        let client = self.installation_for(repo).await?;
+        let pull: serde_json::Value = client
+            .get(
+                format!("/repos/{}/{}/pulls/{number}", repo.owner, repo.name),
+                None::<&()>,
+            )
+            .await?;
+        if pull["draft"].as_bool() != Some(true) {
+            return Ok(());
+        }
+        let id = pull["node_id"]
+            .as_str()
+            .context("the pull request has no node id")?;
+        let _: serde_json::Value = client
+            .graphql(&serde_json::json!({
+                "query": "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { clientMutationId } }",
+                "variables": { "id": id },
+            }))
+            .await?;
+        Ok(())
     }
 
     pub async fn close_issue(&self, repo: &Repo, number: u64) -> anyhow::Result<()> {

@@ -32,6 +32,7 @@ test("asked on someone else's PR without an ask, the bot asks what to do, then a
     expect.stringContaining("**Test review**"),
     expect.stringContaining("**Implementation**"),
     expect.stringContaining("**Implementation review**"),
+    "**Description**: written on #1000.",
   ]);
 });
 

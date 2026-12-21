@@ -5,7 +5,7 @@ use std::{
 };
 
 use anyhow::{Context, bail};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{Posted, Pull, Repo, Target};
 
@@ -14,7 +14,7 @@ struct SeededRepo {
     paths: Vec<String>,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct FakePull {
     pub repo: String,
     pub number: u64,
@@ -22,6 +22,7 @@ pub struct FakePull {
     pub base: String,
     pub title: String,
     pub body: String,
+    pub draft: bool,
 }
 
 #[derive(Clone)]
@@ -29,7 +30,7 @@ pub struct Fake {
     root: PathBuf,
     repos: Arc<Mutex<Vec<SeededRepo>>>,
     comments: Arc<Mutex<Vec<String>>>,
-    pulls: Arc<Mutex<Vec<FakePull>>>,
+    pulls: Arc<Mutex<()>>,
     ci_logs: Arc<Mutex<Vec<(String, String, String)>>>,
     closed: Arc<Mutex<Vec<String>>>,
     reactions: Arc<Mutex<Vec<String>>>,
@@ -66,6 +67,20 @@ impl Fake {
             reactions: Default::default(),
             labels: Default::default(),
         }
+    }
+
+    fn with_pulls<T>(&self, change: impl FnOnce(&mut Vec<FakePull>) -> T) -> T {
+        let _held = self.pulls.lock().unwrap();
+        let file = self.root.join("pulls.json");
+        let mut pulls = std::fs::read(&file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        let result = change(&mut pulls);
+        std::fs::create_dir_all(&self.root).expect("the fake remotes folder");
+        std::fs::write(&file, serde_json::to_vec(&pulls).expect("pulls as JSON"))
+            .expect("the fake pulls file");
+        result
     }
 
     fn remote(&self, repo: &Repo) -> PathBuf {
@@ -151,7 +166,7 @@ impl Fake {
         git(&draft, &["commit", "-q", "-m", "Human work"])?;
         git(&draft, &["push", "-q", "origin", head])?;
         std::fs::remove_dir_all(&draft)?;
-        Ok(self.open_pull(repo, head, "main", title, ""))
+        Ok(self.open_pull(repo, head, "main", title, "Their description.", false))
     }
 
     pub fn push(
@@ -185,16 +200,27 @@ impl Fake {
             .context("no such pull request")
     }
 
-    pub fn open_pull(&self, repo: &Repo, head: &str, base: &str, title: &str, body: &str) -> Pull {
-        let mut pulls = self.pulls.lock().unwrap();
-        let number = FIRST_PULL + pulls.len() as u64;
-        pulls.push(FakePull {
-            repo: repo.full_name(),
-            number,
-            head: head.to_owned(),
-            base: base.to_owned(),
-            title: title.to_owned(),
-            body: body.to_owned(),
+    pub fn open_pull(
+        &self,
+        repo: &Repo,
+        head: &str,
+        base: &str,
+        title: &str,
+        body: &str,
+        draft: bool,
+    ) -> Pull {
+        let number = self.with_pulls(|pulls| {
+            let number = FIRST_PULL + pulls.len() as u64;
+            pulls.push(FakePull {
+                repo: repo.full_name(),
+                number,
+                head: head.to_owned(),
+                base: base.to_owned(),
+                title: title.to_owned(),
+                body: body.to_owned(),
+                draft,
+            });
+            number
         });
         Pull {
             number,
@@ -202,8 +228,33 @@ impl Fake {
         }
     }
 
+    fn pull_mut<T>(
+        &self,
+        repo: &Repo,
+        number: u64,
+        change: impl FnOnce(&mut FakePull) -> T,
+    ) -> anyhow::Result<T> {
+        self.with_pulls(|pulls| {
+            let pull = pulls
+                .iter_mut()
+                .find(|pull| pull.repo == repo.full_name() && pull.number == number)
+                .context("no such pull request")?;
+            Ok(change(pull))
+        })
+    }
+
+    pub fn describe_pull(&self, repo: &Repo, number: u64, section: &str) -> anyhow::Result<()> {
+        self.pull_mut(repo, number, |pull| {
+            pull.body = crate::with_section(&pull.body, section)
+        })
+    }
+
+    pub fn ready_pull(&self, repo: &Repo, number: u64) -> anyhow::Result<()> {
+        self.pull_mut(repo, number, |pull| pull.draft = false)
+    }
+
     pub fn pulls(&self) -> Vec<FakePull> {
-        self.pulls.lock().unwrap().clone()
+        self.with_pulls(|pulls| pulls.clone())
     }
 
     pub fn close_issue(&self, repo: &Repo, number: u64) {

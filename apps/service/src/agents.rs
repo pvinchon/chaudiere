@@ -25,6 +25,7 @@ pub const PLANNER: &str = "planner";
 pub const REBASER: &str = "rebaser";
 pub const TEST_REVIEWER: &str = "test_reviewer";
 pub const IMPLEMENTATION_REVIEWER: &str = "implementation_reviewer";
+pub const DESCRIBER: &str = "describer";
 
 #[derive(Clone)]
 pub struct Agents {
@@ -482,6 +483,7 @@ impl Agents {
                     | IMPLEMENTER
                     | TEST_REVIEWER
                     | IMPLEMENTATION_REVIEWER
+                    | DESCRIBER
                     | CI_FIXER
                     | PLANNER
                     | REBASER
@@ -579,6 +581,7 @@ impl Agents {
             TESTER | IMPLEMENTER | CI_FIXER => self.build(&context, &thread.stage).await?,
             PLANNER => self.plan_next(&context).await?,
             REBASER => self.rebase(&context).await?,
+            DESCRIBER => self.describe(&context).await?,
             reviewer => self.review(&context, reviewer).await?,
         }
         Ok(true)
@@ -755,7 +758,13 @@ impl Agents {
         }
         if matches!(
             agent,
-            TESTER | IMPLEMENTER | TEST_REVIEWER | IMPLEMENTATION_REVIEWER | CI_FIXER | REBASER
+            TESTER
+                | IMPLEMENTER
+                | TEST_REVIEWER
+                | IMPLEMENTATION_REVIEWER
+                | DESCRIBER
+                | CI_FIXER
+                | REBASER
         ) {
             command.args(["--permission-mode", "bypassPermissions"]);
         }

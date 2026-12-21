@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { putFiles } from "./app.ts";
-import { branchWithFile, commentOn, createRepo, deleteRepo, openPull, pullCommits, putOnBranch } from "./github.ts";
+import { branchWithFile, commentOn, createRepo, deleteRepo, openPull, pullBody, pullCommits, putOnBranch } from "./github.ts";
 import { repoName } from "./run.ts";
 import { app } from "./seed.ts";
 import { settled } from "./threads.ts";
@@ -14,7 +14,7 @@ test("asked on a human's PR, Claude's commits go on top of theirs, and main is m
   await createRepo(repo);
   await putFiles(repo, app);
   const theirs = await branchWithFile(repo, "their-greeting", "greet.sh", '#!/bin/sh\necho "Hi"\n');
-  const pull = await openPull(repo, "their-greeting", "Add a greeting script");
+  const pull = await openPull(repo, "their-greeting", "Add a greeting script", "Their description.");
   const { service, stop } = await liveService({
     AGENT_COMMAND: "claude",
     ANTHROPIC_UPSTREAM: "https://api.anthropic.com",
@@ -33,6 +33,7 @@ test("asked on a human's PR, Claude's commits go on top of theirs, and main is m
       await commentOn(repo, pull.number, "Yes, go ahead exactly as described.");
       await page.waitForTimeout(10_000);
     }
+    expect(await pullBody(repo, pull.number)).toMatch(/^Their description\.\n\n<!-- chaudiere:description -->\n## What and why[\s\S]*<!-- \/chaudiere:description -->$/);
     const listed = await pullCommits(repo, pull.number);
     expect(listed[0].sha).toBe(theirs);
     expect(listed.length).toBeGreaterThanOrEqual(3);

@@ -70,7 +70,7 @@ test("a post that needs no work leaves the PR waiting for review, without a repl
   await send(service, issueComment(pull.number, pull.title, 72, "Thanks, looks good to me", { onPullRequest: true }));
   await eventually(page, service, () =>
     expect(issue(page, 1).locator("[data-step]")).toHaveText(
-      ["interviewer", "tester", "test_reviewer", "implementer", "implementation_reviewer", "interviewer"],
+      ["interviewer", "tester", "test_reviewer", "implementer", "implementation_reviewer", "describer", "interviewer"],
       { timeout: 500 },
     ),
   );

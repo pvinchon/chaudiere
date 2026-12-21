@@ -12,12 +12,14 @@ test("each build step is reviewed, and progress shows every verdict", async ({ p
     "test_reviewer",
     "implementer",
     "implementation_reviewer",
+    "describer",
   ]);
   expect(await summaries(page, 1)).toEqual([
     expect.stringContaining("**Tests**"),
     "**Test review**: approved. The tests cover the goal.",
     expect.stringContaining("**Implementation**"),
     "**Implementation review**: approved. The change meets the goal.",
+    "**Description**: written on #1000.",
   ]);
 });
 
@@ -35,6 +37,7 @@ test("a rejected implementation is retried with the reviewer's reasons", async (
     "**Implementation review**: changes requested. Handle the empty case.",
     "**Implementation**: Handled the empty case.",
     "**Implementation review**: approved. Fixed.",
+    "**Description**: written on #1000.",
   ]);
   await expect(statusComments(page, 1000)).toHaveCount(1);
   await expect(botComments(page, 1000)).toHaveCount(0);
@@ -54,6 +57,7 @@ test("an implementer that changes the tests is refused and sent back", async ({ 
     "**Implementation refused**: the implementer changed tests/feature.test.sh, which only the tester may change.",
     expect.stringContaining("**Implementation**"),
     expect.stringContaining("**Implementation review**"),
+    "**Description**: written on #1000.",
   ]);
   expect(commits(service, "main..chaudiere/1")).toEqual(["Implement #1", "Add tests for #1"]);
   expect(files(service, "chaudiere/1")).toContain("src/feature.txt");

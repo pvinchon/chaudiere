@@ -60,8 +60,17 @@ export async function comments(repo: string, number: number): Promise<{ id: numb
   return (await call("GET", `/repos/${org()}/${repo}/issues/${number}/comments`)).json();
 }
 
-export async function pulls(repo: string): Promise<{ number: number; head: { ref: string }; html_url: string; merged_at: string | null }[]> {
+export async function pulls(repo: string): Promise<{ number: number; head: { ref: string }; html_url: string; body: string | null; draft: boolean; merged_at: string | null }[]> {
   return (await call("GET", `/repos/${org()}/${repo}/pulls?state=all`)).json();
+}
+
+export async function pullBody(repo: string, number: number): Promise<string> {
+  return (await (await call("GET", `/repos/${org()}/${repo}/pulls/${number}`)).json()).body ?? "";
+}
+
+export async function events(repo: string, number: number): Promise<string[]> {
+  const listed: { event: string }[] = await (await call("GET", `/repos/${org()}/${repo}/issues/${number}/events`)).json();
+  return listed.map((event) => event.event);
 }
 
 export async function pullCommits(repo: string, number: number): Promise<{ sha: string; commit: { message: string } }[]> {

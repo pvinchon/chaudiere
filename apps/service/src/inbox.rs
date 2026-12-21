@@ -269,6 +269,7 @@ pub async fn receive(
         && merged.is_none()
         && let Some(thread) = thread_of(&mut tx, change.issue()).await?
         && !matches!(thread.state, ThreadState::Done | ThreadState::Cancelled)
+        && thread.stage != agents::PLANNER
     {
         Thread::filter_by_id(thread.id)
             .update()

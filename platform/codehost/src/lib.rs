@@ -1,4 +1,5 @@
 mod change;
+mod description;
 mod fake;
 mod github;
 pub mod github_webhook;
@@ -7,6 +8,7 @@ mod health;
 pub use change::{
     Change, CiResult, CommentSnapshot, IssueKind, IssueSnapshot, Merged, Post, Target, mentions,
 };
+pub use description::with_section;
 pub use fake::{Fake, FakePull};
 pub use github::GitHub;
 pub use health::{Check, MISE_CONFIGS, checks};
@@ -99,7 +101,26 @@ impl CodeHost {
     ) -> anyhow::Result<Pull> {
         match self {
             CodeHost::GitHub(github) => github.open_pull(repo, head, base, title, body).await,
-            CodeHost::Fake(fake) => Ok(fake.open_pull(repo, head, base, title, body)),
+            CodeHost::Fake(fake) => Ok(fake.open_pull(repo, head, base, title, body, true)),
+        }
+    }
+
+    pub async fn describe_pull(
+        &self,
+        repo: &Repo,
+        number: u64,
+        section: &str,
+    ) -> anyhow::Result<()> {
+        match self {
+            CodeHost::GitHub(github) => github.describe_pull(repo, number, section).await,
+            CodeHost::Fake(fake) => fake.describe_pull(repo, number, section),
+        }
+    }
+
+    pub async fn ready_pull(&self, repo: &Repo, number: u64) -> anyhow::Result<()> {
+        match self {
+            CodeHost::GitHub(github) => github.ready_pull(repo, number).await,
+            CodeHost::Fake(fake) => fake.ready_pull(repo, number),
         }
     }
 

@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { putFiles } from "./app.ts";
-import { botReplies, checkConclusions, commentOn, createRepo, deleteRepo, issueState, mergePull, openIssue, pullCommits, pulls, statuses } from "./github.ts";
+import { botReplies, checkConclusions, commentOn, createRepo, deleteRepo, events, issueState, mergePull, openIssue, pullCommits, pulls, statuses } from "./github.ts";
 import { repoName } from "./run.ts";
 import { app, backlog } from "./seed.ts";
 import { settled } from "./threads.ts";
@@ -38,6 +38,12 @@ test("Claude writes the tests and the change, reviewers approve each, the bot op
 
     const [pull] = await pulls(repo);
     expect(pull.head.ref).toBe(`chaudiere/${issue.number}`);
+    expect(pull.draft).toBe(false);
+    expect(await events(repo, pull.number)).toContain("ready_for_review");
+    expect(pull.body?.startsWith(`<!-- chaudiere:description -->\nPart of #${issue.number}.\n\n`)).toBe(true);
+    expect(pull.body?.endsWith("<!-- /chaudiere:description -->")).toBe(true);
+    expect(pull.body).toContain("## What and why");
+    expect(pull.body).toContain("## Left out");
     const messages = (await pullCommits(repo, pull.number)).map((c) => c.commit.message);
     expect(messages[0]).toBe(`Add tests for #${issue.number}`);
     expect(messages.at(-1)).toBe(`Implement #${issue.number}`);
@@ -47,6 +53,7 @@ test("Claude writes the tests and the change, reviewers approve each, the bot op
     expect(summaries.some((summary) => summary.startsWith("**Tests**"))).toBe(true);
     expect(summaries.some((summary) => summary.startsWith("**Test review**: approved"))).toBe(true);
     expect(summaries.some((summary) => summary.startsWith("**Implementation**"))).toBe(true);
+    expect(summaries.at(-1)).toBe(`**Description**: written on #${pull.number}.`);
     await page.locator(`[data-issue="${id}"] [data-timeline]`).click();
     await expect(page.locator('[data-event="tool"]').first()).toBeAttached();
     const timeline = await page.content();
@@ -55,7 +62,7 @@ test("Claude writes the tests and the change, reviewers approve each, the bot op
     await expect(async () => {
       const [onPull, ...more] = await statuses(repo, pull.number);
       expect(more).toEqual([]);
-      expect(onPull.body).toContain("Latest: **Implementation review**: approved");
+      expect(onPull.body).toContain(`Latest: **Description**: written on #${pull.number}.`);
       expect(await botReplies(repo, pull.number)).toEqual([]);
       const onIssue = await statuses(repo, issue.number);
       expect(onIssue).toHaveLength(1);
