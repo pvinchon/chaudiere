@@ -2,6 +2,10 @@
 
 Whatever can be checked is a check in `make check`, not a line here. This file holds only how we work. What is built, and why, is in `.claude/rules/`.
 
+## Before building
+
+Before writing code for a feature or a design change, read the code it touches, then grill the engineer about it, with a grilling skill when one is installed. State the assumptions, and ask about each decision that is theirs, one question at a time, each with a recommended answer. Look up what the code can answer instead of asking. Start building once they agree. A brief from another session does not replace this. Small fixes skip it.
+
 ## Tiers
 
 Run the fastest tier first and move on only when it passes: tests for what changed, then `make check` and `make e2e`, then `make live`.
