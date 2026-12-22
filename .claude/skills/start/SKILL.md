@@ -40,7 +40,7 @@ mise exec -- make live
 
 `make e2e ARGS="tests/<file>.ts"` runs one spec. Each e2e test starts its own copy of the service on a free port with its own database, and drops it afterwards. Videos and traces land in `e2e/test-results/`.
 
-`make live` needs these keys in the main checkout's `mise.local.toml`, under `[env]`: `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`, `TEST_ORG_TOKEN`, `ANTHROPIC_API_KEY`. `mise.live.toml` lists them, and `make live` fails straight away if one is missing. A new App comes from `node scripts/create-github-app.mjs <org> <name>`.
+`make live` needs these keys in the main checkout's `mise.local.toml`, under `[env]`: `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`, `TEST_ORG_TOKEN`, `ANTHROPIC_API_KEY`. `mise.live.toml` lists them, and `make live` fails straight away if one is missing. `mise exec -- make github-app-up` creates the App and saves its keys; `make github-app-down` deletes it. Both open GitHub pages that a person has to confirm.
 
 ## Demo
 
