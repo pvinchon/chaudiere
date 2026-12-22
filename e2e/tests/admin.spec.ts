@@ -9,12 +9,12 @@ test("pausing a running thread stops it, and retrying it carries on", async ({ p
 
   await thread(page, 1).getByRole("button", { name: "pause" }).click();
   await waitForState(page, service, 1, "paused", "implementer");
-  await expect(botComments(page, 1).last()).toContainText("An admin paused this.");
+  await expect(botComments(page, 1).last()).toContainText("Paused.");
 
   await thread(page, 1).getByRole("button", { name: "retry" }).click();
   await waitForState(page, service, 1, "running", "implementer");
   await issues(page, service);
-  await expect(botComments(page, 1).last()).toContainText("An admin restarted this");
+  await expect(botComments(page, 1).last()).toContainText("Restarted, so");
 });
 
 test("killing a thread cancels it and says so", async ({ page, service }) => {
@@ -24,7 +24,7 @@ test("killing a thread cancels it and says so", async ({ page, service }) => {
 
   await thread(page, 1).getByRole("button", { name: "kill" }).click();
   await waitForState(page, service, 1, "cancelled", "tester");
-  await expect(botComments(page, 1).last()).toContainText("An admin stopped this.");
+  await expect(botComments(page, 1).last()).toContainText("Stopped.");
   await expect(thread(page, 1).getByRole("button", { name: "retry" })).toBeVisible();
 });
 
@@ -35,5 +35,5 @@ test("retrying a blocked thread runs its stage again", async ({ page, service })
 
   await thread(page, 1).getByRole("button", { name: "retry" }).click();
   await waitForState(page, service, 1, "waiting_on_user", "merge");
-  await expect(botComments(page, 1).filter({ hasText: "An admin restarted this" })).toHaveCount(1);
+  await expect(botComments(page, 1).filter({ hasText: "Restarted, so" })).toHaveCount(1);
 });

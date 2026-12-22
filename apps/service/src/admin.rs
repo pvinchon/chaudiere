@@ -9,7 +9,7 @@ use topcoat::{
     },
 };
 
-use crate::agents::Agents;
+use crate::{agents::Agents, sign_in::Session};
 
 pub fn actions(state: ThreadState) -> Vec<&'static str> {
     let mut actions = Vec::new();
@@ -62,16 +62,13 @@ async fn act(cx: &Cx) -> Result<()> {
     let (state, comment) = match action {
         "pause" => (
             ThreadState::Paused,
-            "An admin paused this. It carries on when an admin retries it.",
+            "Paused. I carry on once this is retried.",
         ),
         "kill" => (
             ThreadState::Cancelled,
-            "An admin stopped this. Mention me to start again.",
+            "Stopped. Mention me to start again.",
         ),
-        _ => (
-            ThreadState::Queued,
-            "An admin restarted this, so I am carrying on.",
-        ),
+        _ => (ThreadState::Queued, "Restarted, so I am carrying on."),
     };
     let update = Thread::filter_by_id(id)
         .update()
@@ -85,7 +82,7 @@ async fn act(cx: &Cx) -> Result<()> {
     database::record(
         &mut db,
         thread.id,
-        "admin",
+        &context::<Session>(cx).login,
         &format!("{action} from the dashboard"),
         None,
     )

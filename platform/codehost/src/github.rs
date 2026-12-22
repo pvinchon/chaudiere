@@ -101,6 +101,10 @@ fn tail(text: &str, limit: usize) -> &str {
 }
 const EMPTY_REPOSITORY: u16 = 409;
 
+fn is_missing(error: &octocrab::Error) -> bool {
+    matches!(error, octocrab::Error::GitHub { source, .. } if source.status_code.as_u16() == 404)
+}
+
 impl GitHub {
     pub fn new(app_id: u64, private_key: &str) -> anyhow::Result<Self> {
         let key = EncodingKey::from_rsa_pem(private_key.as_bytes())?;
@@ -141,7 +145,10 @@ impl GitHub {
     }
 
     pub async fn can_write(&self, repo: &Repo, login: &str) -> anyhow::Result<bool> {
-        let client = self.installation_for(repo).await?;
+        let client = match self.installation_for(repo).await {
+            Err(error) if error.downcast_ref().is_some_and(is_missing) => return Ok(false),
+            client => client?,
+        };
         let route = format!(
             "/repos/{}/{}/collaborators/{login}/permission",
             repo.owner, repo.name
@@ -152,9 +159,7 @@ impl GitHub {
                 found.permission.as_str(),
                 "admin" | "maintain" | "write"
             )),
-            Err(octocrab::Error::GitHub { source, .. }) if source.status_code.as_u16() == 404 => {
-                Ok(false)
-            }
+            Err(error) if is_missing(&error) => Ok(false),
             Err(error) => Err(error.into()),
         }
     }

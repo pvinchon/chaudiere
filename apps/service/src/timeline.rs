@@ -3,13 +3,13 @@ use std::{collections::HashMap, time::Duration};
 use database::{
     Activity, Comment, Db, Issue, RunEvent, StateChange, Status, Step, Thread, ThreadState,
 };
-use futures_util::Stream;
+use futures_util::{Stream, StreamExt};
 use jiff::Timestamp;
 use topcoat::{
     Result,
     asset::asset,
     context::{Cx, context},
-    datastar::{ElementPatchMode, PatchElements},
+    datastar::{ElementPatchMode, ExecuteScript, PatchElements},
     router::{
         content::sse::{Event, KeepAlive, Sse},
         error::not_found,
@@ -21,6 +21,7 @@ use topcoat::{
 use crate::{
     agents::Agents,
     dashboard::{pill, status_of},
+    sign_in::Session,
 };
 
 pub struct Item {
@@ -330,6 +331,8 @@ fn failed(error: topcoat::Error) -> anyhow::Error {
 #[route(GET "/threads/{id}/live")]
 async fn live(cx: &Cx) -> Result<Sse<impl Stream<Item = Result<Event>> + use<>>> {
     let id = thread_id(cx)?;
+    let expired = context::<Session>(cx).clone().ended(cx.clone());
+    let sign_in_again = async { Ok(ExecuteScript::new("location.reload()").into()) };
     let cx = cx.clone();
     let sent = Sent {
         heads: HashMap::new(),
@@ -387,5 +390,9 @@ async fn live(cx: &Cx) -> Result<Sse<impl Stream<Item = Result<Event>> + use<>>>
             };
             Some((futures_util::stream::iter(events), (cx, sent, false)))
         });
-    Ok(Sse::new(futures_util::StreamExt::flatten(events)).keep_alive(KeepAlive::new()))
+    let events = events
+        .flatten()
+        .take_until(expired)
+        .chain(futures_util::stream::once(sign_in_again));
+    Ok(Sse::new(events).keep_alive(KeepAlive::new()))
 }

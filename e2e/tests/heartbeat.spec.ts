@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "../support/fixtures.ts";
 import { healthyRepo, labels, seedRepo } from "../support/fake-host.ts";
 import { issueComment, issueOpened } from "../support/github-payloads.ts";
 import { startService } from "../support/service.ts";

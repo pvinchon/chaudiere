@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures.ts";
 import { putFiles } from "./app.ts";
 import { botReplies, checkConclusions, commentOn, createRepo, deleteRepo, events, issueState, mergePull, openIssue, pullCommits, pulls, statuses } from "./github.ts";
 import { repoName } from "./run.ts";

@@ -16,6 +16,7 @@ Each issue and pull request carries one state label (`chaudiere: working`, `need
 
 - **Only writers start work.** Agents never see what people without write access wrote: their posts are replaced by a line saying they are hidden.
 - **Agents hold no secrets.** An agent runs with a cleared environment and no code host token. It reaches Claude through the service's proxy with a token that changes at every step. The service does all the git and GitHub work itself: fetching, committing, pushing, opening pull requests and commenting.
+- **Only writers see the dashboard.** People sign in with GitHub, and get in when they have write access to a repo the bot is installed on. Everyone let in can pause, stop and retry threads.
 - **People merge.** Asked to merge, the bot says that people merge.
 
 ## Running it
@@ -27,7 +28,7 @@ mise install
 mise exec -- make dev
 ```
 
-This starts Postgres, creates the database and serves the dashboard at http://127.0.0.1:3000, rebuilding on every change. By default the code host is an in-memory fake, so nothing touches GitHub.
+This starts Postgres, creates the database and serves the dashboard at http://localhost:3000, rebuilding on every change. By default the code host is an in-memory fake, so nothing touches GitHub, and the sign-in is a fake too: continue as a writer to get in.
 
 ## Tests
 
@@ -49,16 +50,18 @@ CI runs the first two on every push.
 
 `make live` and `make demo` need a GitHub App and its secrets.
 
-1. Run `mise exec -- make github-app-up NAME=<your-bot> ORG=<your-org>`. It opens each GitHub page in turn: click "Create GitHub App", then install it on all repositories. It saves the App's keys to `mise.local.toml`, which git ignores. Interrupted, it carries on where it stopped when run again. Without `NAME` and `ORG` it uses `chaudiere-bot` and the test org.
+1. Run `mise exec -- make github-app-up NAME=<your-bot> ORG=<your-org>`. It opens each GitHub page in turn: click "Create GitHub App", then install it on all repositories. It saves the App's keys and a session secret to `mise.local.toml`, which git ignores. Interrupted, it carries on where it stopped when run again. Without `NAME` and `ORG` it uses `chaudiere-bot` and the test org.
 2. Add the other secrets that `mise.live.toml` lists to `mise.local.toml`, under `[env]`.
 
-`mise exec -- make github-app-down` opens the App's delete page, waits until GitHub says the App is gone, then removes its settings from `mise.local.toml`.
+`mise exec -- make github-app-down` opens the App's delete page, waits until GitHub says the App is gone, then removes its settings from `mise.local.toml`. An App made before sign-in existed is replaced by running `make github-app-down`, then `make github-app-up`.
+
+To serve the dashboard somewhere else, set `DASHBOARD_URL` to its address and register `<DASHBOARD_URL>/sign-in/github/callback` as a callback URL; `make github-app-up` does that for a new App when `DASHBOARD_URL` is set. Webhooks arrive on the same address, at `/webhooks/github`.
 
 `make demo` runs the service on the development database against real GitHub and Claude, with a lasting demo repo seeded from `e2e/live/seed.ts`, so you can use the bot on GitHub as a person would. `make demo-reset` deletes the demo repo and its data.
 
 ## Layout
 
-- `apps/service`: webhooks, the worker pool, the agent runner, the Claude proxy and the dashboard, built with Topcoat.
+- `apps/service`: webhooks, the worker pool, the agent runner, the Claude proxy, sign-in and the dashboard, built with Topcoat.
 - `platform/codehost`: GitHub and the fake code host, behind one enum.
 - `platform/database`: the Postgres models and migrations.
 - `platform/checks`: the repository checks run by `make check`.

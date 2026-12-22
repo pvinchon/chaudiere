@@ -105,14 +105,12 @@ export async function startService({
     rmSync(data, { recursive: true, force: true });
   };
   const launch = async () => {
-    const port = await pickPort();
-    const webhookPort = extra.WEBHOOK_PORT ? Number(extra.WEBHOOK_PORT) : await pickPort();
+    const port = extra.PORT ? Number(extra.PORT) : await pickPort();
     const url = `http://127.0.0.1:${port}`;
     const child = spawn(resolve(root, "target/debug/service"), {
       env: {
         ...process.env,
         PORT: String(port),
-        WEBHOOK_PORT: String(webhookPort),
         GITHUB_WEBHOOK_SECRET: WEBHOOK_SECRET,
         GITHUB_APP_SLUG: BOT,
         AGENT_COMMAND: resolve(root, "e2e/support/fake-agent.mjs"),
@@ -148,21 +146,21 @@ export async function startService({
       await kill("SIGTERM");
       await finished(child.stderr);
       if (errors.includes("AddrInUse")) return undefined;
-      throw error;
+      throw new Error(`${error instanceof Error ? error.message : error}\n${errors}`);
     }
-    return { url, port, webhookPort, kill };
+    return { url, port, kill };
   };
   const launched = await (async () => {
     for (let attempt = 0; attempt < START_ATTEMPTS; attempt++) {
       const running = await launch();
       if (running) return running;
     }
-    throw new Error(`the service found its ports taken ${START_ATTEMPTS} times in a row`);
+    throw new Error(`the service found its port taken ${START_ATTEMPTS} times in a row`);
   })().catch((error) => {
     cleanUp();
     throw error;
   });
-  const { url, port, webhookPort, kill } = launched;
+  const { url, port, kill } = launched;
   const stop = async () => {
     await kill("SIGTERM");
     cleanUp();
@@ -170,7 +168,7 @@ export async function startService({
   return {
     url,
     port,
-    webhookUrl: `http://127.0.0.1:${webhookPort}/webhooks/github`,
+    webhookUrl: `${url}/webhooks/github`,
     proxyUrl: `${url}/proxy/anthropic`,
     upstream: anthropic.requests,
     data,

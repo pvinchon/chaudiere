@@ -3032,6 +3032,7 @@ dependencies = [
  "rustls-platform-verifier",
  "serde",
  "serde_json",
+ "serde_urlencoded",
  "sync_wrapper",
  "tokio",
  "tokio-rustls",
@@ -3429,6 +3430,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "toasty",
  "tokio",
  "topcoat",
@@ -4351,6 +4353,7 @@ dependencies = [
  "topcoat-router-macro",
  "topcoat-runtime",
  "topcoat-runtime-macro",
+ "topcoat-session",
  "topcoat-tailwind",
  "topcoat-view",
  "topcoat-view-macro",
@@ -4636,6 +4639,22 @@ dependencies = [
  "quote",
  "syn 3.0.10",
  "topcoat-runtime-grammar",
+]
+
+[[package]]
+name = "topcoat-session"
+version = "0.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d705011dbdf07ea9e3f74397f177cf3224a2fa0ff600a2514c11837ef04e1858"
+dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.4.4",
+ "sha2 0.11.3",
+ "thiserror",
+ "tokio",
+ "topcoat-cookie",
+ "topcoat-core",
+ "web-time",
 ]
 
 [[package]]

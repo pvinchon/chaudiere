@@ -10,7 +10,7 @@ import { expect, test as base } from "@playwright/test";
 
 const script = resolve(import.meta.dirname, "../live/github-app.ts");
 const others = '[env]\nTEST_ORG_TOKEN = "kept"\nANTHROPIC_API_KEY = "also kept"';
-const names = ["ID", "SLUG", "PRIVATE_KEY"].map((name) => `GITHUB_APP_${name}`);
+const names = ["ID", "SLUG", "CLIENT_ID", "CLIENT_SECRET", "PRIVATE_KEY"].map((name) => `GITHUB_APP_${name}`);
 
 const test = base.extend<{ world: Awaited<ReturnType<typeof startWorld>> }>({
   world: async ({}, use) => {
@@ -31,7 +31,7 @@ async function startWorld() {
     if (path === "/orgs/acme") return answer(200, {});
     if (path === "/app-manifests/the-code/conversions") {
       github.exists = true;
-      return answer(201, { id: 7, slug: "acme-bot", pem, webhook_secret: "hook" });
+      return answer(201, { id: 7, slug: "acme-bot", client_id: "client", client_secret: "hidden", pem, webhook_secret: "hook" });
     }
     if (path === "/app" && github.exists) {
       return answer(200, { slug: "acme-bot", name: "Acme Bot", owner: { login: "acme", type: "Organization" } });
@@ -97,6 +97,7 @@ test("an App comes up, survives an interruption, and goes down leaving the other
   const first = run("up");
   const manifest = await confirmCreation(first);
   expect(manifest.name).toBe("acme-bot");
+  expect(manifest.callback_urls).toEqual([3000, 3100].map((port) => `http://localhost:${port}/sign-in/github/callback`));
   await first.says(/apps\/acme-bot\/installations\/new/);
   first.kill();
   await first.exit;
@@ -105,6 +106,7 @@ test("an App comes up, survives an interruption, and goes down leaving the other
   expect(saved.startsWith(`${others}\n`)).toBe(true);
   for (const name of [...names, "GITHUB_WEBHOOK_SECRET"]) expect(saved).toMatch(new RegExp(`^${name} = `, "m"));
   expect(saved).toContain(world.pem.trimEnd());
+  expect(saved).toMatch(/^SESSION_SECRET = "[0-9a-f]{64}"$/m);
 
   const second = run("up");
   await second.says(/installations\/new/);
@@ -128,6 +130,19 @@ test("an App comes up, survives an interruption, and goes down leaving the other
   expect(await down.exit).toBe(0);
   expect(settings()).toBe(`${others}\n`);
   expect(await run("down").exit).toBe(0);
+});
+
+test("an App from before sign-in is refused by up and removed by down", async ({ world }) => {
+  world.github.exists = true;
+  world.write(`[env]\nGITHUB_APP_ID = "7"\nGITHUB_APP_SLUG = "acme-bot"\nGITHUB_APP_PRIVATE_KEY = '''\n${world.pem}'''\nGITHUB_WEBHOOK_SECRET = "hook"\nTEST_ORG_TOKEN = "kept"`);
+  const up = world.run("up");
+  expect(await up.exit).toBe(1);
+  expect(up.output()).toContain("Run make github-app-down, then make github-app-up.");
+  const down = world.run("down");
+  await down.says(/advanced/);
+  world.github.exists = false;
+  expect(await down.exit).toBe(0);
+  expect(world.settings()).toBe('[env]\nTEST_ORG_TOKEN = "kept"');
 });
 
 test("settings stay when GitHub refuses to say whether the App exists", async ({ world }) => {

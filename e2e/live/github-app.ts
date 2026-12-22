@@ -15,8 +15,11 @@ const TEST_ORG = process.env.TEST_ORG;
 const KEYS = [
   "GITHUB_APP_ID",
   "GITHUB_APP_SLUG",
+  "GITHUB_APP_CLIENT_ID",
+  "GITHUB_APP_CLIENT_SECRET",
   "GITHUB_APP_PRIVATE_KEY",
   "GITHUB_WEBHOOK_SECRET",
+  "SESSION_SECRET",
 ];
 
 const gitDir = execFileSync("git", ["rev-parse", "--git-common-dir"], { encoding: "utf8" }).trim();
@@ -111,8 +114,11 @@ async function create() {
   save({
     GITHUB_APP_ID: String(app.id),
     GITHUB_APP_SLUG: app.slug,
+    GITHUB_APP_CLIENT_ID: app.client_id,
+    GITHUB_APP_CLIENT_SECRET: app.client_secret,
     GITHUB_APP_PRIVATE_KEY: app.pem,
     GITHUB_WEBHOOK_SECRET: app.webhook_secret,
+    SESSION_SECRET: randomBytes(32).toString("hex"),
   });
   console.log(`Created ${app.slug} and saved its keys to ${file}.`);
 }
@@ -187,11 +193,14 @@ function manifestCode(org: string, name: string): Promise<string> {
 }
 
 function appManifest(org: string, name: string, redirectUrl: string) {
+  const dashboard = process.env.DASHBOARD_URL?.replace(/\/+$/, "");
+  const dashboards = dashboard ? [dashboard] : ["http://localhost:3000", "http://localhost:3100"];
   return {
     name,
     url: `https://github.com/${org}`,
     public: false,
     redirect_url: redirectUrl,
+    callback_urls: dashboards.map((url) => `${url}/sign-in/github/callback`),
     hook_attributes: { url: "https://example.com/webhook-not-set-yet", active: true },
     default_permissions: {
       contents: "write",

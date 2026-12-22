@@ -4,11 +4,13 @@ use serde::Deserialize;
 use topcoat::{
     Result,
     asset::{AssetBundle, RouterBuilderAssetExt},
-    context::Cx,
+    context::{Cx, try_context},
     router::{Router, RouterBuilder, RouterBuilderDiscoverExt, Slot, layout, request::uri, route},
     tailwind,
     view::{View, component, view},
 };
+
+use crate::sign_in::{Public, Session};
 
 pub const NOT_PICKED_UP: &str = "not picked up";
 
@@ -351,8 +353,10 @@ pub fn clock(at: Timestamp) -> String {
 #[layout("/")]
 async fn shell(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
     let path = uri(cx).path().to_owned();
+    let session = try_context::<Session>(cx);
     let items: Vec<(&str, &str, bool)> = NAV
         .iter()
+        .filter(|_| session.is_some())
         .map(|(href, label)| {
             let current = if *href == "/" {
                 path == "/" || path.starts_with("/threads")
@@ -398,6 +402,18 @@ async fn shell(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
                                 </a>
                             }
                         </nav>
+                        if let Some(session) = session {
+                            <form
+                                method="post"
+                                action="/sign-out"
+                                class="ml-auto flex items-center gap-4 text-[#6b7280]"
+                            >
+                                <span data-login=(&session.login)>(&session.login)</span>
+                                <button class="font-medium hover:text-[#111827]">
+                                    "Sign out"
+                                </button>
+                            </form>
+                        }
                     </div>
                 </header>
                 (slot)
@@ -406,7 +422,7 @@ async fn shell(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
     })
 }
 
-#[route(GET "/health")]
+#[route(GET "/health", with(Public))]
 async fn health(cx: &Cx) -> Result<&'static str> {
     database::ping(&crate::db(cx)).await?;
     Ok("ok")
