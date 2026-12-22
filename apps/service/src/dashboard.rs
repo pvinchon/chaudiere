@@ -3,7 +3,7 @@ use jiff::Timestamp;
 use serde::Deserialize;
 use topcoat::{
     Result,
-    asset::{AssetBundle, RouterBuilderAssetExt},
+    asset::{AssetBundle, RouterBuilderAssetExt, asset},
     context::{Cx, try_context},
     router::{Router, RouterBuilder, RouterBuilderDiscoverExt, Slot, layout, request::uri, route},
     tailwind,
@@ -356,7 +356,6 @@ async fn shell(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
     let session = try_context::<Session>(cx);
     let items: Vec<(&str, &str, bool)> = NAV
         .iter()
-        .filter(|_| session.is_some())
         .map(|(href, label)| {
             let current = if *href == "/" {
                 path == "/" || path.starts_with("/threads")
@@ -373,6 +372,7 @@ async fn shell(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
                 <meta charset="utf-8">
                 <meta name="viewport" content="width=device-width, initial-scale=1">
                 <title>"Chaudiere"</title>
+                <link rel="icon" type="image/svg+xml" href=(asset!("src/logo.svg"))>
                 <link rel="preconnect" href="https://fonts.googleapis.com">
                 <link
                     rel="stylesheet"
@@ -384,25 +384,33 @@ async fn shell(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
             <body
                 class="bg-white font-[Inter,ui-sans-serif,system-ui,sans-serif] text-sm text-[#111827] antialiased"
             >
-                <header class="sticky top-0 z-10 border-b border-[#e5e7eb] bg-white">
-                    <div class="flex h-14 items-center gap-8 px-4">
-                        <a href="/" class="text-base font-semibold">"Chaudiere"</a>
-                        <nav class="flex h-full items-center gap-6 font-semibold">
-                            for (href, label, current) in items {
-                                <a
-                                    href=(href)
-                                    aria-current=(if current { "page" } else { "false" })
-                                    class=(if current {
-                                        "flex h-full items-center border-b-2 border-[#0066ff] pt-0.5 text-[#0066ff]"
-                                    } else {
-                                        "flex h-full items-center border-b-2 border-transparent pt-0.5 text-[#6b7280] hover:text-[#111827]"
-                                    })
-                                >
-                                    (label)
-                                </a>
-                            }
-                        </nav>
-                        if let Some(session) = session {
+                if let Some(session) = session {
+                    <header
+                        class="sticky top-0 z-10 border-b border-[#e5e7eb] bg-white"
+                    >
+                        <div class="flex h-14 items-center gap-8 px-4">
+                            <a
+                                href="/"
+                                class="flex items-center gap-2 text-base font-semibold"
+                            >
+                                <img src=(asset!("src/logo.svg")) alt="" class="h-5">
+                                "Chaudiere"
+                            </a>
+                            <nav class="flex h-full items-center gap-6 font-semibold">
+                                for (href, label, current) in items {
+                                    <a
+                                        href=(href)
+                                        aria-current=(if current { "page" } else { "false" })
+                                        class=(if current {
+                                            "flex h-full items-center border-b-2 border-[#0066ff] pt-0.5 text-[#0066ff]"
+                                        } else {
+                                            "flex h-full items-center border-b-2 border-transparent pt-0.5 text-[#6b7280] hover:text-[#111827]"
+                                        })
+                                    >
+                                        (label)
+                                    </a>
+                                }
+                            </nav>
                             <form
                                 method="post"
                                 action="/sign-out"
@@ -413,9 +421,9 @@ async fn shell(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
                                     "Sign out"
                                 </button>
                             </form>
-                        }
-                    </div>
-                </header>
+                        </div>
+                    </header>
+                }
                 (slot)
             </body>
         </html>

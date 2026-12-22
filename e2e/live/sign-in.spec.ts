@@ -47,9 +47,9 @@ test("an hour on, GitHub says who can still write: a writer carries on, a reader
   try {
     const writer = await testUser();
     await expect(await visit(writer)).toHaveText("Workers");
-    await expect(await visit("octocat")).toHaveText("Sign in");
+    await expect(await visit("octocat")).toHaveText("Sign in to Chaudiere");
     await deleteRepo(name);
-    await expect(async () => expect(await visit(writer)).toHaveText("Sign in", { timeout: 1_000 })).toPass({ timeout: 30_000 });
+    await expect(async () => expect(await visit(writer)).toHaveText("Sign in to Chaudiere", { timeout: 1_000 })).toPass({ timeout: 30_000 });
   } finally {
     await stop();
     await deleteRepo(name);
