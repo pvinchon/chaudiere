@@ -3,7 +3,6 @@ use topcoat::{
     Result,
     context::{Cx, context},
     router::{
-        Router,
         error::{bad_request, unauthorized},
         request::{Bytes, headers},
         route,
@@ -13,23 +12,16 @@ use topcoat::{
 use crate::{
     agents::Agents,
     inbox::{self, Receipt},
+    sign_in::Public,
 };
 
 pub struct WebhookSecret(pub String);
-
-pub fn router(agents: Agents, secret: WebhookSecret) -> Router {
-    Router::builder()
-        .route(github)
-        .with(agents)
-        .with(secret)
-        .build()
-}
 
 fn header<'a>(cx: &'a Cx, name: &str) -> Option<&'a str> {
     headers(cx).get(name).and_then(|value| value.to_str().ok())
 }
 
-#[route(POST "/webhooks/github")]
+#[route(POST "/webhooks/github", with(Public))]
 async fn github(cx: &Cx, body: Bytes) -> Result<&'static str> {
     let secret = &context::<WebhookSecret>(cx).0;
     let signature = header(cx, "x-hub-signature-256").unwrap_or_default();

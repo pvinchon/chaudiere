@@ -37,6 +37,8 @@ export async function takeLiveLock(timeoutMs = 10 * 60_000) {
   throw new Error(`another live run holds ${path}`);
 }
 
+export const DASHBOARD_PORT = 3100;
+
 const tunnelFile = () => resolve(dirname(lockPath()), "chaudiere-tunnel.json");
 
 async function ready(metrics: number) {
@@ -49,10 +51,10 @@ async function ready(metrics: number) {
 async function keptTunnel(): Promise<{ port: number; url: string }> {
   try {
     const kept = JSON.parse(readFileSync(tunnelFile(), "utf8"));
-    if (alive(kept.pid) && (await ready(kept.metrics))) return kept;
+    if (kept.port === DASHBOARD_PORT && alive(kept.pid) && (await ready(kept.metrics))) return kept;
     if (alive(kept.pid)) process.kill(kept.pid, "SIGTERM");
   } catch {}
-  const port = await freePort();
+  const port = DASHBOARD_PORT;
   const metrics = await freePort();
   const log = resolve(dirname(lockPath()), "chaudiere-tunnel.log");
   const out = openSync(log, "w");
@@ -109,7 +111,7 @@ export async function liveService(env: Record<string, string> = {}) {
       CODE_HOST: "github",
       GITHUB_WEBHOOK_SECRET: process.env.GITHUB_WEBHOOK_SECRET ?? "",
       GITHUB_APP_SLUG: process.env.GITHUB_APP_SLUG ?? "",
-      WEBHOOK_PORT: String(tunnel.port),
+      PORT: String(tunnel.port),
       ...env,
     },
   });

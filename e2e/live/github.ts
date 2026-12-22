@@ -31,6 +31,10 @@ export async function createRepo(name: string): Promise<Repo> {
   return response.json();
 }
 
+export async function testUser(): Promise<string> {
+  return (await (await call("GET", "/user")).json()).login;
+}
+
 export async function deleteRepo(name: string) {
   await call("DELETE", `/repos/${org()}/${name}`);
 }

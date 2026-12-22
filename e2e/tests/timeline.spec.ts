@@ -133,7 +133,7 @@ test("admin actions show on the timeline", async ({ page, service }) => {
   await thread(page, 1).getByRole("button", { name: "pause" }).click();
   await waitForState(page, service, 1, "paused");
   await openTimeline(page, service, 1);
-  await expect(activities(page).filter({ hasText: "admin pause from the dashboard" })).toHaveCount(1);
+  await expect(activities(page).filter({ hasText: "writer pause from the dashboard" })).toHaveCount(1);
   await expect(activities(page).filter({ hasText: "is now paused" })).toHaveCount(1);
 });
 

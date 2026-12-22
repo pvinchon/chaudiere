@@ -6,6 +6,7 @@ mod inbox;
 mod issues;
 mod metrics;
 mod proxy;
+mod sign_in;
 mod threads;
 mod timeline;
 mod webhooks;
@@ -16,6 +17,7 @@ use std::path::PathBuf;
 use agents::Agents;
 use codehost::{CodeHost, Fake, GitHub};
 use database::Db;
+use sign_in::{Provider, RouterBuilderSignInExt, SignIn};
 use topcoat::context::{Cx, context};
 
 #[tokio::main]
@@ -23,28 +25,28 @@ async fn main() {
     let db = database::connect(&required("DATABASE_URL"))
         .await
         .expect("cannot connect to DATABASE_URL");
-    let webhook_port: u16 = std::env::var("WEBHOOK_PORT")
-        .unwrap_or_else(|_| "0".to_owned())
-        .parse()
-        .expect("WEBHOOK_PORT is a port number");
-    let webhook_listener = tokio::net::TcpListener::bind(("127.0.0.1", webhook_port))
-        .await
-        .expect("cannot bind the webhook port");
-    println!(
-        "webhooks on http://{}",
-        webhook_listener.local_addr().unwrap()
-    );
     let data = std::env::var("DATA_DIR").map_or_else(
         |_| std::env::temp_dir().join(format!("chaudiere-{}", std::process::id())),
         PathBuf::from,
     );
-    let (code_host, fake) = match required("CODE_HOST").as_str() {
-        "github" => (CodeHost::GitHub(github()), None),
+    let (code_host, provider, session_secret, fake) = match required("CODE_HOST").as_str() {
+        "github" => {
+            let provider = Provider::GitHub(sign_in::GitHub::new(
+                required("GITHUB_APP_CLIENT_ID"),
+                required("GITHUB_APP_CLIENT_SECRET"),
+            ));
+            (CodeHost::GitHub(github()), provider, session_secret(), None)
+        }
         "fake" => {
             let remotes = std::env::var("FAKE_REMOTES")
                 .map_or_else(|_| data.join("fake-remotes"), PathBuf::from);
             let fake = Fake::new(remotes);
-            (CodeHost::Fake(fake.clone()), Some(fake))
+            (
+                CodeHost::Fake(fake.clone()),
+                Provider::Fake,
+                "fake".to_owned(),
+                Some(fake),
+            )
         }
         other => panic!("CODE_HOST must be github or fake, not {other}"),
     };
@@ -68,11 +70,8 @@ async fn main() {
         dashboard_url: std::env::var("DASHBOARD_URL")
             .unwrap_or_else(|_| format!("http://localhost:{port}")),
     };
+    let sign_in = SignIn::new(vec![provider], session_secret, &agents.dashboard_url);
     let secret = webhooks::WebhookSecret(required("GITHUB_WEBHOOK_SECRET"));
-    tokio::spawn(topcoat::serve(
-        webhook_listener,
-        webhooks::router(agents.clone(), secret),
-    ));
     let upstream = proxy::Upstream {
         url: std::env::var("ANTHROPIC_UPSTREAM")
             .unwrap_or_else(|_| "https://api.anthropic.com".to_owned()),
@@ -83,7 +82,9 @@ async fn main() {
         .with(db)
         .with(code_host)
         .with(upstream)
-        .with(agents.clone());
+        .with(agents.clone())
+        .with(secret)
+        .sign_in(sign_in);
     let router = match fake {
         Some(fake) => router.with(fake),
         None => router,
@@ -108,6 +109,15 @@ fn github() -> GitHub {
     GitHub::new(app_id, &required("GITHUB_APP_PRIVATE_KEY")).expect("the GitHub App key is valid")
 }
 
+fn session_secret() -> String {
+    let secret = required("SESSION_SECRET");
+    assert!(
+        secret.len() >= 32,
+        "SESSION_SECRET must have at least 32 characters"
+    );
+    secret
+}
+
 pub fn db(cx: &Cx) -> Db {
     context::<Db>(cx).clone()
 }
@@ -117,5 +127,8 @@ pub fn code_host(cx: &Cx) -> CodeHost {
 }
 
 fn required(name: &str) -> String {
-    std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"))
+    std::env::var(name)
+        .ok()
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| panic!("{name} is not set"))
 }

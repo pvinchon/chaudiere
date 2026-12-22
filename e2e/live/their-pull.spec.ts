@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures.ts";
 import { putFiles } from "./app.ts";
 import { branchWithFile, commentOn, createRepo, deleteRepo, openPull, pullBody, pullCommits, putOnBranch } from "./github.ts";
 import { repoName } from "./run.ts";

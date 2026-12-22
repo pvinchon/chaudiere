@@ -3,8 +3,11 @@ use serde::Deserialize;
 use topcoat::{
     Result,
     context::{Cx, try_context},
-    router::{content::Json, error::RouterErrorExt, route},
+    router::{content::Json, error::RouterErrorExt, page, parse_query_params, route},
+    view::{View, view},
 };
+
+use crate::sign_in::Public;
 
 #[derive(Deserialize)]
 struct SeedRepo {
@@ -18,7 +21,7 @@ fn fake(cx: &Cx) -> Result<&Fake> {
     Ok(try_context::<Fake>(cx).ok_or_not_found()?)
 }
 
-#[route(POST "/_fake/repos")]
+#[route(POST "/_fake/repos", with(Public))]
 async fn seed_repo(cx: &Cx, Json(seed): Json<SeedRepo>) -> Result<&'static str> {
     let repo = Repo {
         owner: seed.owner,
@@ -30,7 +33,7 @@ async fn seed_repo(cx: &Cx, Json(seed): Json<SeedRepo>) -> Result<&'static str> 
     Ok("seeded")
 }
 
-#[route(GET "/_fake/pulls")]
+#[route(GET "/_fake/pulls", with(Public))]
 async fn pulls(cx: &Cx) -> Result<Json<Vec<FakePull>>> {
     Ok(Json(fake(cx)?.pulls()))
 }
@@ -44,7 +47,7 @@ struct SeedPull {
     files: std::collections::BTreeMap<String, String>,
 }
 
-#[route(POST "/_fake/pulls")]
+#[route(POST "/_fake/pulls", with(Public))]
 async fn seed_pull(cx: &Cx, Json(seed): Json<SeedPull>) -> Result<Json<u64>> {
     let repo = Repo {
         owner: seed.owner,
@@ -65,7 +68,7 @@ struct Push {
     files: std::collections::BTreeMap<String, String>,
 }
 
-#[route(POST "/_fake/push")]
+#[route(POST "/_fake/push", with(Public))]
 async fn push(cx: &Cx, Json(push): Json<Push>) -> Result<&'static str> {
     let repo = Repo {
         owner: push.owner,
@@ -85,7 +88,7 @@ struct Merge {
     number: u64,
 }
 
-#[route(POST "/_fake/merge")]
+#[route(POST "/_fake/merge", with(Public))]
 async fn merge(cx: &Cx, Json(merge): Json<Merge>) -> Result<&'static str> {
     let repo = Repo {
         owner: merge.owner,
@@ -97,17 +100,17 @@ async fn merge(cx: &Cx, Json(merge): Json<Merge>) -> Result<&'static str> {
     Ok("merged")
 }
 
-#[route(GET "/_fake/labels")]
+#[route(GET "/_fake/labels", with(Public))]
 async fn labels(cx: &Cx) -> Result<Json<Vec<String>>> {
     Ok(Json(fake(cx)?.labels()))
 }
 
-#[route(GET "/_fake/reactions")]
+#[route(GET "/_fake/reactions", with(Public))]
 async fn reactions(cx: &Cx) -> Result<Json<Vec<String>>> {
     Ok(Json(fake(cx)?.reactions()))
 }
 
-#[route(GET "/_fake/closed")]
+#[route(GET "/_fake/closed", with(Public))]
 async fn closed(cx: &Cx) -> Result<Json<Vec<String>>> {
     Ok(Json(fake(cx)?.closed()))
 }
@@ -120,7 +123,7 @@ struct FailCi {
     log: String,
 }
 
-#[route(POST "/_fake/ci")]
+#[route(POST "/_fake/ci", with(Public))]
 async fn fail_ci(cx: &Cx, Json(fail): Json<FailCi>) -> Result<&'static str> {
     let repo = Repo {
         owner: fail.owner,
@@ -128,4 +131,28 @@ async fn fail_ci(cx: &Cx, Json(fail): Json<FailCi>) -> Result<&'static str> {
     };
     fake(cx)?.fail_ci(&repo, &fail.branch, &fail.log);
     Ok("failed")
+}
+
+#[derive(Deserialize)]
+struct Asked {
+    state: String,
+}
+
+#[page("/_fake/sign-in", with(Public))]
+async fn sign_in(cx: &Cx) -> Result<impl View> {
+    fake(cx)?;
+    let state = parse_query_params::<Asked>(cx)?.state;
+    Ok(view! {
+        <main class="mx-auto flex max-w-sm flex-col gap-3 px-4 pt-24">
+            <h1 class="text-2xl font-semibold tracking-tight">"Fake sign-in"</h1>
+            for who in ["writer", "reader"] {
+                <a
+                    class="text-[#0066ff] hover:underline"
+                    href=(format!("/sign-in/fake/callback?code={who}&state={state}"))
+                >
+                    (format!("Continue as a {who}"))
+                </a>
+            }
+        </main>
+    })
 }

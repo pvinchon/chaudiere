@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "../support/fixtures.ts";
 import { randomBytes } from "node:crypto";
 import { databaseFor, repoPrefixFor } from "../support/builder.ts";
 import { root, startService } from "../support/service.ts";

@@ -11,6 +11,8 @@ use topcoat::{
     },
 };
 
+use crate::sign_in::Public;
+
 pub enum Credential {
     ApiKey(String),
     Subscription(String),
@@ -44,7 +46,7 @@ pub const PREFIX: &str = "/proxy/anthropic";
 
 const FORWARDED: [&str; 3] = ["content-type", "anthropic-version", "x-fake-agent-token"];
 
-#[route(POST "/proxy/anthropic/{*rest}")]
+#[route(POST "/proxy/anthropic/{*rest}", with(Public))]
 async fn forward(cx: &Cx, body: Bytes) -> Result<Response> {
     let token = headers(cx)
         .get("x-api-key")
