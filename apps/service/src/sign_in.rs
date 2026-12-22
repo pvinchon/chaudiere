@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha512};
 use topcoat::{
     Result,
+    asset::asset,
     context::{Cx, context, try_context},
     cookie::{Cookie, Cookies, Key, SameSite, private_cookies, time::Duration},
     router::{
@@ -27,6 +28,8 @@ const ACCESS_SECONDS: i64 = 60 * 60;
 const ATTEMPT: &str = "sign-in";
 const ATTEMPT_SECONDS: i64 = 10 * 60;
 const ASSETS: &str = "/_topcoat/assets";
+const REFUSED: &str = "You need write access to a repo where the bot is installed.";
+const GITHUB_MARK: &str = "M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z";
 
 pub struct Public;
 
@@ -296,35 +299,64 @@ struct Asked {
 async fn choose(cx: &Cx) -> Result<impl View> {
     let asked: Asked = parse_query_params(cx).unwrap_or_default();
     let problem = match asked.problem.as_deref() {
-        Some("refused") => Some("You need write access to a repo where the bot is installed."),
+        Some("refused") => Some(REFUSED),
         Some(_) => Some("Signing in did not work. Try again."),
         None => None,
     };
     let back = own_path(asked.back);
     let sign_in = context::<SignIn>(cx);
-    let choices: Vec<(String, &str)> = sign_in
+    let choices: Vec<(String, &str, bool)> = sign_in
         .providers
         .iter()
         .map(|provider| {
             (
                 with_back(&sign_in.start_url(provider), &back),
                 provider.name(),
+                matches!(provider, Provider::GitHub(_)),
             )
         })
         .collect();
     Ok(view! {
-        <main class="mx-auto flex max-w-sm flex-col gap-6 px-4 pt-24">
-            <h1 class="text-2xl font-semibold tracking-tight">"Sign in"</h1>
+        <main
+            class="mx-auto flex min-h-screen max-w-[25rem] flex-col justify-center px-5 py-12"
+        >
+            <img src=(asset!("src/logo.svg")) alt="" class="h-11 self-start">
+            <h1 class="mt-6 text-[1.75rem] leading-9 font-semibold tracking-tight">
+                "Sign in to Chaudiere"
+            </h1>
+            <p class="mt-2.5 text-[#6b7280]">
+                "Coding agents that take GitHub issues to reviewed pull requests."
+            </p>
             if let Some(problem) = problem {
-                <p role="alert" class="text-[#b60205]">(problem)</p>
-            }
-            for (href, name) in choices {
-                <a
-                    href=(href)
-                    class="inline-flex h-9 items-center justify-center rounded bg-[#0066ff] px-4 font-medium text-white hover:opacity-90"
+                <p
+                    role="alert"
+                    class="mt-6 rounded-lg bg-[#fef2f2] px-3.5 py-2.5 text-[#b60205]"
                 >
-                    (format!("Sign in with {name}"))
-                </a>
+                    (problem)
+                </p>
+            }
+            <div class="mt-7 flex flex-col gap-3">
+                for (href, name, github) in choices {
+                    <a
+                        href=(href)
+                        class="flex h-11 items-center justify-center gap-2.5 rounded-lg bg-[#0066ff] px-4 font-semibold text-white hover:bg-[#0052cc] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0066ff]"
+                    >
+                        if github {
+                            <svg
+                                viewBox="0 0 24 24"
+                                fill="currentColor"
+                                aria-hidden="true"
+                                class="size-[1.125rem]"
+                            >
+                                <path fill-rule="evenodd" d=(GITHUB_MARK)></path>
+                            </svg>
+                        }
+                        (format!("Sign in with {name}"))
+                    </a>
+                }
+            </div>
+            if problem != Some(REFUSED) {
+                <p class="mt-4 text-[0.8125rem] text-[#6b7280]">(REFUSED)</p>
             }
         </main>
     })
