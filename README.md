@@ -50,9 +50,8 @@ CI runs the first two on every push.
 
 `make live` and `make demo` need a GitHub App and its secrets.
 
-1. Run `mise exec -- make github-app-up NAME=<your-bot> ORG=<your-org>`. It opens each GitHub page in turn: click "Create GitHub App", then install it on all repositories. It saves the App's keys and a session secret to `mise.local.toml`, which git ignores. Interrupted, it carries on where it stopped when run again. Without `NAME` and `ORG` it uses `chaudiere-bot` and the test org.
-2. Upload `brand/bot.png` as the App's logo on its settings page on GitHub.
-3. Add the other secrets that `mise.live.toml` lists to `mise.local.toml`, under `[env]`.
+1. Run `mise exec -- make github-app-up NAME=<your-bot> ORG=<your-org>`. It opens each GitHub page in turn: click "Create GitHub App", then install it on all repositories, then drag `brand/bot.png` onto its settings page as its logo, with `#0066ff` as the badge background color. It saves the App's keys and a session secret to `mise.local.toml`, which git ignores. Interrupted, it carries on where it stopped when run again. Without `NAME` and `ORG` it uses `chaudiere-bot` and the test org.
+2. Add the other secrets that `mise.live.toml` lists to `mise.local.toml`, under `[env]`.
 
 `mise exec -- make github-app-down` opens the App's delete page, waits until GitHub says the App is gone, then removes its settings from `mise.local.toml`. An App made before sign-in existed is replaced by running `make github-app-down`, then `make github-app-up`.
 

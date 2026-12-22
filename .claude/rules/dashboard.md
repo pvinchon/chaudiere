@@ -11,7 +11,7 @@ paths:
 # Dashboard
 
 - The dashboard is behind sign-in (see `sign-in.md`); the top bar shows only with a session.
-- The logo is one file, `apps/service/src/logo.svg`, used by the top bar, the sign-in page and the browser tab. `brand/bot.svg` is the same flame with eyes; `brand/bot.png` is made from it and uploaded by hand on the GitHub App's settings page, since GitHub has no API for it.
+- The logo is one file, `apps/service/src/logo.svg`, used by the top bar, the sign-in page and the browser tab. `brand/bot.svg` is the same flame with eyes; `brand/bot.png` is made from it and uploaded by hand when `make github-app-up` asks.
 - One layout in `dashboard.rs` (56px bar, nav Threads, Issues, PRs, Metrics, Workers, content almost edge to edge) and shared pieces: the status pill, the filters panel, the pager and the heading. Pages use them; white page, hairlines, no shadows, one accent `#0066ff`. Borders are kept to the top bar and form inputs; cards and buttons use light fills. Colour appears elsewhere only in status pills and charts.
 - A thread's status is its GitHub state label (`state_label`, or cancelled), with the label colours. The threads list is `/`; filters are a GET form (status and repo selects), so pages stay plain server-rendered HTML. Issues and PRs without a thread have the status `not picked up`; `/issues` defaults to that status and `/pulls` to open PRs (`status=all` shows everything). A row's details show the last five messages, ellipsed. Lists show 24 items per page, with `?page=` and Previous and Next links that keep the filters.
 - Rows carry `data-*` attributes the e2e tests read: `data-issue`, `data-thread` (only on the issue's own thread), `data-pill`, `data-filters`, `data-pager`, `data-metrics`, `data-metric`.

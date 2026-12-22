@@ -21,7 +21,7 @@ const test = base.extend<{ world: Awaited<ReturnType<typeof startWorld>> }>({
 });
 
 async function startWorld() {
-  const github = { exists: false, installed: undefined as "all" | "selected" | undefined, failing: 0 };
+  const github = { exists: false, logo: false, installed: undefined as "all" | "selected" | undefined, failing: 0 };
   const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const pem = privateKey.export({ type: "pkcs1", format: "pem" });
   const server = createServer((request, response) => {
@@ -35,6 +35,9 @@ async function startWorld() {
     }
     if (path === "/app" && github.exists) {
       return answer(200, { slug: "acme-bot", name: "Acme Bot", owner: { login: "acme", type: "Organization" } });
+    }
+    if (path === "/users/acme-bot%5Bbot%5D" && github.exists) {
+      return answer(200, { avatar_url: `https://avatars.githubusercontent.com/${github.logo ? "in/7" : "u/1"}?v=4` });
     }
     if (path === "/orgs/acme/installation" && github.installed) {
       return answer(200, { repository_selection: github.installed, html_url: "https://github.com/the-installation" });
@@ -116,7 +119,11 @@ test("an App comes up, survives an interruption, and goes down leaving the other
   expect(await second.exit).toBe(0);
   expect(second.output()).toContain("acme-bot is ready on acme.");
   expect(second.output()).not.toContain("Create GitHub App");
-  expect(await run("up").exit).toBe(0);
+  expect(second.output()).toMatch(/no logo yet[^]*#0066ff[^]*brand\/bot\.png\n[^]*settings\/apps\/acme-bot\n/);
+  github.logo = true;
+  const third = run("up");
+  expect(await third.exit).toBe(0);
+  expect(third.output()).not.toContain("logo");
   expect(settings()).toBe(saved);
 
   const down = run("down");
