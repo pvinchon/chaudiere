@@ -6,11 +6,11 @@ const env = (name: string) => {
   return value;
 };
 
-export function appJwt() {
+export function appJwt(id = env("GITHUB_APP_ID"), key = env("GITHUB_APP_PRIVATE_KEY")) {
   const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
   const now = Math.floor(Date.now() / 1000);
-  const body = `${encode({ alg: "RS256", typ: "JWT" })}.${encode({ iat: now - 60, exp: now + 540, iss: env("GITHUB_APP_ID") })}`;
-  const signature = createSign("RSA-SHA256").update(body).sign(env("GITHUB_APP_PRIVATE_KEY"), "base64url");
+  const body = `${encode({ alg: "RS256", typ: "JWT" })}.${encode({ iat: now - 60, exp: now + 540, iss: id })}`;
+  const signature = createSign("RSA-SHA256").update(body).sign(key, "base64url");
   return `${body}.${signature}`;
 }
 

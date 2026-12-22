@@ -49,8 +49,10 @@ CI runs the first two on every push.
 
 `make live` and `make demo` need a GitHub App and its secrets.
 
-1. Create the App with `node scripts/create-github-app.mjs <org> <name>`.
-2. Put the secrets that `mise.live.toml` lists into `mise.local.toml`, which git ignores, under `[env]`.
+1. Run `mise exec -- make github-app-up NAME=<your-bot> ORG=<your-org>`. It opens each GitHub page in turn: click "Create GitHub App", then install it on all repositories. It saves the App's keys to `mise.local.toml`, which git ignores. Interrupted, it carries on where it stopped when run again. Without `NAME` and `ORG` it uses `chaudiere-bot` and the test org.
+2. Add the other secrets that `mise.live.toml` lists to `mise.local.toml`, under `[env]`.
+
+`mise exec -- make github-app-down` opens the App's delete page, waits until GitHub says the App is gone, then removes its settings from `mise.local.toml`.
 
 `make demo` runs the service on the development database against real GitHub and Claude, with a lasting demo repo seeded from `e2e/live/seed.ts`, so you can use the bot on GitHub as a person would. `make demo-reset` deletes the demo repo and its data.
 
