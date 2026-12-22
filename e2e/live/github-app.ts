@@ -22,6 +22,8 @@ const KEYS = [
   "SESSION_SECRET",
 ];
 
+const LOGO = resolve(import.meta.dirname, "../../brand/bot.png");
+
 const gitDir = execFileSync("git", ["rev-parse", "--git-common-dir"], { encoding: "utf8" }).trim();
 const file = join(dirname(resolve(gitDir)), "mise.local.toml");
 
@@ -95,6 +97,20 @@ async function up() {
   }
   await installed(app);
   console.log(`${app.slug} is ready on ${app.owner.login}.`);
+  await logo(app);
+}
+
+async function logo(app: App) {
+  const bot = await fetch(`${API}/users/${app.slug}%5Bbot%5D`).catch(() => undefined);
+  if (!bot?.ok || new URL((await bot.json()).avatar_url).pathname.startsWith("/in/")) return;
+  console.log(`It has no logo yet, and GitHub takes one only by hand. Drag this file onto "Display information", and set the badge background color to #0066ff:\n  ${LOGO}`);
+  if (process.platform === "darwin") execFile("open", ["-R", LOGO], () => {});
+  open(settingsPage(app));
+}
+
+function settingsPage(app: App) {
+  const owner = app.owner.type === "Organization" ? `organizations/${app.owner.login}/` : "";
+  return `https://github.com/${owner}settings/apps/${app.slug}`;
 }
 
 async function create() {
@@ -145,10 +161,9 @@ async function down() {
   if (!saved()) return console.log(`${file} has no App, so there is nothing to delete.`);
   const app = await find<App>("/app");
   if (app) {
-    const owner = app.owner.type === "Organization" ? `organizations/${app.owner.login}/` : "";
     if (process.platform === "darwin") execFile("pbcopy", () => {}).stdin?.end(app.name);
     console.log(`Click "Delete GitHub App" and confirm with its name, ${app.name}${process.platform === "darwin" ? " (copied, so you can paste it)" : ""}:`);
-    open(`https://github.com/${owner}settings/apps/${app.slug}/advanced`);
+    open(`${settingsPage(app)}/advanced`);
     console.log("Waiting for GitHub to say it is gone...");
     while (await find("/app")) await sleep(2_000);
   }
