@@ -1,4 +1,5 @@
 use std::{
+    io::{ErrorKind, Write},
     path::{Path, PathBuf},
     process::Command,
     sync::{Arc, Mutex},
@@ -29,7 +30,6 @@ pub struct FakePull {
 pub struct Fake {
     root: PathBuf,
     repos: Arc<Mutex<Vec<SeededRepo>>>,
-    comments: Arc<Mutex<Vec<String>>>,
     pulls: Arc<Mutex<()>>,
     ci_logs: Arc<Mutex<Vec<(String, String, String)>>>,
     closed: Arc<Mutex<Vec<String>>>,
@@ -60,7 +60,6 @@ impl Fake {
         Self {
             root,
             repos: Default::default(),
-            comments: Default::default(),
             pulls: Default::default(),
             ci_logs: Default::default(),
             closed: Default::default(),
@@ -132,9 +131,18 @@ impl Fake {
     }
 
     pub fn comment(&self, repo: &Repo, number: u64, body: &str) -> Posted {
-        let mut comments = self.comments.lock().unwrap();
-        comments.push(body.to_owned());
-        let id = comments.len();
+        let folder = self.root.join("comments");
+        std::fs::create_dir_all(&folder).expect("the fake comments folder");
+        let mut id = 1;
+        let mut file = loop {
+            match std::fs::File::create_new(folder.join(id.to_string())) {
+                Ok(file) => break file,
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => id += 1,
+                Err(error) => panic!("the fake comment file: {error}"),
+            }
+        };
+        file.write_all(body.as_bytes())
+            .expect("the fake comment body");
         Posted {
             id: format!("fake:{id}"),
             url: format!(
@@ -273,12 +281,12 @@ impl Fake {
     }
 
     pub fn edit_comment(&self, id: &str, body: &str) -> anyhow::Result<()> {
-        let index: usize = id.trim_start_matches("fake:").parse()?;
-        let mut comments = self.comments.lock().unwrap();
-        let comment = comments
-            .get_mut(index - 1)
-            .ok_or_else(|| anyhow::anyhow!("no comment {id}"))?;
-        *comment = body.to_owned();
+        let number: usize = id.trim_start_matches("fake:").parse()?;
+        let file = self.root.join("comments").join(number.to_string());
+        if !file.exists() {
+            bail!("no comment {id}");
+        }
+        std::fs::write(file, body)?;
         Ok(())
     }
 
@@ -337,5 +345,28 @@ impl Fake {
             .find(|(name, on, _)| *name == repo.full_name() && on == branch)
             .map(|(_, _, log)| log.clone())
             .unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn instances_sharing_remotes_share_comments() {
+        let root = std::env::temp_dir().join(format!("fake-comments-{}", std::process::id()));
+        let (first, second) = (Fake::new(root.clone()), Fake::new(root.clone()));
+        let repo = Repo {
+            owner: "acme".to_owned(),
+            name: "app".to_owned(),
+        };
+        let status = first.comment(&repo, 1, "status").id;
+        let reply = second.comment(&repo, 1, "reply").id;
+        let edited = second.edit_comment(&status, "new status");
+        let missing = second.edit_comment("fake:99", "nothing");
+        let _ = std::fs::remove_dir_all(&root);
+        assert_ne!(status, reply);
+        assert!(edited.is_ok());
+        assert!(missing.is_err());
     }
 }
