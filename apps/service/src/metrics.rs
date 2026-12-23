@@ -39,7 +39,7 @@ impl Split {
     }
 }
 
-fn ms(from: Timestamp, to: Timestamp) -> i64 {
+pub fn ms(from: Timestamp, to: Timestamp) -> i64 {
     (to.as_millisecond() - from.as_millisecond()).max(0)
 }
 
@@ -68,7 +68,7 @@ fn split(changes: &[&StateChange], steps: &[&Step], now: Timestamp) -> Split {
     split
 }
 
-fn shown(ms: i64) -> String {
+pub fn shown(ms: i64) -> String {
     let seconds = ms / 1000;
     if seconds >= 60 {
         format!("{}m {}s", seconds / 60, seconds % 60)
