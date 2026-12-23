@@ -5,6 +5,10 @@ import type { Service } from "../support/service.ts";
 import { issues, script, send, statusComments, thread, waitForState } from "../support/threads.ts";
 
 const activities = (page: Page) => page.locator("[data-activity]");
+const node = (page: Page, name: string) => page.locator(`#flow [data-node="${name}"]`);
+const section = (page: Page, name: string) => page.locator(`[data-section="${name}"]`);
+const tones = (page: Page) =>
+  page.locator("#flow [data-node]").evaluateAll((nodes) => nodes.map((each) => `${each.getAttribute("data-node")}: ${each.getAttribute("data-tone")}`));
 
 async function openTimeline(page: Page, service: Service, number: number) {
   await issues(page, service);
@@ -55,6 +59,8 @@ test("an agent run folds to one line with its outcome and summary, and unfolds t
   const run = review.locator("[data-event]");
   await expect(run.first()).toBeHidden();
 
+  await node(page, "Test review").click();
+  await expect(run.first()).toBeHidden();
   await review.getByText("the run").click();
   await expect(run.filter({ hasText: "The fake test_reviewer is looking around." })).toBeVisible();
   const tool = review.locator('[data-event="tool"]');
@@ -83,6 +89,7 @@ test("a fold opened before the live stream connects stays open when the stream r
   });
   await openTimeline(page, service, 1);
   const implementer = activities(page).filter({ hasText: /implementer ran: ok/ });
+  await node(page, "Implementation").click();
   await implementer.getByText("the run").click();
   await expect(implementer.locator('[data-event="tool"]')).toBeVisible();
 
@@ -149,4 +156,96 @@ test("an admin acts from the thread's page and comes back to it", async ({ page,
   await expect(page.locator("main[data-thread]")).toBeVisible();
   await expect(admin.getByRole("button")).toHaveText(["retry", "kill"]);
   await expect(activities(page).filter({ hasText: "is now paused" })).toHaveCount(1);
+});
+
+test("the map shows every run that happened, the current one and the good path to the end, and follows the thread live", async ({
+  page,
+  service,
+}) => {
+  const steps = script({
+    test_reviewer: [
+      { approved: false, reasons: "Cover the empty case." },
+      { approved: true, reasons: "Good." },
+    ],
+    slow: { implementer: { port: service.port, ms: 6_000 } },
+  });
+  await send(service, issueOpened(1, "Add the feature", `@chaudiere-bot add the feature file${steps}`));
+  await waitForState(page, service, 1, "running", "implementer");
+  await openTimeline(page, service, 1);
+  const ran = ["Start: done", "Interview: done", "Tests: done", "Test review: done", "Tests: done", "Test review: done"];
+  await expect
+    .poll(() => tones(page))
+    .toEqual([
+      ...ran,
+      "Implementation: working",
+      "Implementation review: ahead",
+      "Description: ahead",
+      "Merge: ahead",
+      "Plan: ahead",
+      "End: ahead",
+    ]);
+  await expect(node(page, "Test review").first()).toContainText("sent back");
+
+  await expect
+    .poll(() => tones(page), { timeout: 30_000 })
+    .toEqual([
+      ...ran,
+      "Implementation: done",
+      "Implementation review: done",
+      "Description: done",
+      "Merge: needs review",
+      "Plan: ahead",
+      "End: ahead",
+    ]);
+  await expect(page.locator("#standing [data-pill]")).toHaveText("needs review");
+  await expect(section(page, "Implementation").locator('[data-tone="done"]')).toBeVisible();
+});
+
+test("a node opens its section and jumps to it, and the map stays in view and marks where the reader is", async ({ page, service }) => {
+  await page.setViewportSize({ width: 1200, height: 500 });
+  await send(service, issueOpened(1, "Add the feature", "@chaudiere-bot add the feature file"));
+  await waitForState(page, service, 1, "waiting_on_user", "merge");
+  await openTimeline(page, service, 1);
+  await expect(node(page, "Start")).toHaveAttribute("aria-current", "location");
+  const log = section(page, "Tests").locator("> details > ol");
+  await expect(log).toBeHidden();
+  await expect(section(page, "Description").locator("> details > ol")).toBeVisible();
+
+  await node(page, "Tests").click();
+  await expect(log).toBeVisible();
+  await expect(section(page, "Tests")).toBeInViewport();
+  await expect(node(page, "Tests")).toHaveAttribute("aria-current", "location");
+  await expect(node(page, "Tests")).toBeInViewport();
+  await expect(page.locator("#flow [aria-current]")).toHaveCount(1);
+
+  await node(page, "Merge").click();
+  await expect(section(page, "Description")).toBeInViewport();
+  await expect(node(page, "Description")).toHaveAttribute("aria-current", "location");
+
+  await page.goto(`${service.url}/threads/1#at-step-1`);
+  await page.reload();
+  await expect(section(page, "Interview").locator("> details > ol")).toBeVisible();
+});
+
+test("sections fold and unfold together, and housekeeping can be hidden", async ({ page, service }) => {
+  await send(service, issueOpened(1, "Add the feature", "@chaudiere-bot add the feature file"));
+  await waitForState(page, service, 1, "waiting_on_user", "merge");
+  await openTimeline(page, service, 1);
+  const open = page.locator("[data-section] > details[open]");
+  const sections = await page.locator("[data-section]").count();
+  await expect(open).toHaveCount(1);
+  await page.getByRole("button", { name: "Expand all" }).click();
+  await expect(open).toHaveCount(sections);
+
+  const label = activities(page).filter({ hasText: "labelled acme/app#1 chaudiere: working" }).first();
+  const comment = activities(page).filter({ hasText: "Clear enough, starting." });
+  await expect(label).toBeVisible();
+  await page.getByText("Hide housekeeping").click();
+  await expect(label).toBeHidden();
+  await expect(comment.first()).toBeVisible();
+  await page.getByText("Hide housekeeping").click();
+  await expect(label).toBeVisible();
+
+  await page.getByRole("button", { name: "Collapse all" }).click();
+  await expect(open).toHaveCount(0);
 });

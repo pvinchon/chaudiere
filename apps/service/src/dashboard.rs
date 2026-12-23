@@ -47,7 +47,7 @@ pub fn status_of(thread: &Thread, now: Timestamp) -> &'static str {
     })
 }
 
-fn pill_style(status: &str) -> (&'static str, &'static str) {
+pub fn pill_style(status: &str) -> (&'static str, &'static str) {
     match status {
         "working" => ("bg-[#1d76db]/10 text-[#1d76db]", "bg-[#1d76db]"),
         "needs interview" | "needs review" => ("bg-[#fbca04]/20 text-[#946c00]", "bg-[#fbca04]"),
