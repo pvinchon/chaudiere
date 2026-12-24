@@ -10,7 +10,7 @@ use serde::Deserialize;
 
 use super::{
     Agents, Built, CI_FIXER, DESCRIBER, Decision, IMPLEMENTATION_REVIEWER, IMPLEMENTER, MERGE,
-    PLANNER, REBASER, TEST_REVIEWER, TESTER, Work, plan_of, run,
+    PLANNER, REBASER, TEST_REVIEWER, TESTER, Work, plan_of, repo_of, run,
 };
 
 const DIFF_LIMIT: usize = 60_000;
@@ -486,8 +486,8 @@ impl Agents {
         self.reply(context.issue, &decision.comment).await?;
         let mut db = self.db.clone();
         if decision.done {
-            self.code_host
-                .close_issue(&context.repo, context.issue.number as u64)
+            self.tracker
+                .close(&repo_of(&context.issue.repo)?, context.issue.number as u64)
                 .await?;
             return self.set(thread.id, ThreadState::Done, None).await;
         }
@@ -644,8 +644,8 @@ impl Agents {
                         &codehost::with_section("", &format!("Part of #{}.", context.issue.number)),
                     )
                     .await?;
-                Issue::upsert_by_id(format!("{}#{}", context.issue.repo, opened.number))
-                    .repo(context.issue.repo.clone())
+                Issue::upsert_by_id(format!("{}#{}", thread.repo, opened.number))
+                    .repo(thread.repo.clone())
                     .number(opened.number as i64)
                     .kind(IssueKind::PullRequest)
                     .title(title)

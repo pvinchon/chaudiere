@@ -7,9 +7,7 @@ use topcoat::{
     view::{View, view},
 };
 
-use crate::dashboard::{
-    Filter, STATUSES, ago, clock, filters, heading, pager, pill, repo_of, status_of,
-};
+use crate::dashboard::{Filter, STATUSES, ago, clock, filters, heading, pager, pill, status_of};
 
 #[page("/")]
 async fn threads(cx: &Cx) -> Result<impl View> {
@@ -19,14 +17,11 @@ async fn threads(cx: &Cx) -> Result<impl View> {
     let mut all = Thread::all().exec(&mut db).await?;
     all.sort_by_key(|thread| std::cmp::Reverse(thread.updated_at));
     let issues = Issue::all().exec(&mut db).await?;
-    let mut repos: Vec<String> = all
-        .iter()
-        .map(|thread| repo_of(&thread.issue_id).to_owned())
-        .collect();
+    let mut repos: Vec<String> = all.iter().map(|thread| thread.repo.clone()).collect();
     repos.sort();
     repos.dedup();
     let in_repo: Vec<usize> = (0..all.len())
-        .filter(|at| filter.repo().is_empty() || repo_of(&all[*at].issue_id) == filter.repo())
+        .filter(|at| filter.repo().is_empty() || all[*at].repo == filter.repo())
         .collect();
     let counts: Vec<(&'static str, usize)> = STATUSES
         .iter()

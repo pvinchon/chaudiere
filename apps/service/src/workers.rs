@@ -50,13 +50,7 @@ async fn workers(cx: &Cx) -> Result<impl View> {
                         && thread.lease_owner.as_deref() == Some(instance.id.as_str())
                 })
                 .map(|thread| {
-                    let pull = thread
-                        .pull
-                        .and_then(|pull| {
-                            let repo = thread.issue_id.rsplit_once('#')?.0;
-                            Some(url(&format!("{repo}#{pull}")))
-                        })
-                        .unwrap_or_default();
+                    let pull = thread.pull_id().map(|id| url(&id)).unwrap_or_default();
                     Busy {
                         thread: thread.id,
                         issue: thread.issue_id.clone(),

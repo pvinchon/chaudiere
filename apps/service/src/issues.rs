@@ -84,9 +84,7 @@ impl Board {
                 let thread = self.threads.iter().find(|thread| {
                     thread.issue_id == issue.id
                         || (kind == IssueKind::PullRequest
-                            && thread.pull == Some(issue.number)
-                            && thread.issue_id.rsplit_once('#').map(|(repo, _)| repo)
-                                == Some(issue.repo.as_str()))
+                            && thread.pull_id().as_ref() == Some(&issue.id))
                 });
                 let comments: Vec<&Comment> =
                     self.comments.get(&issue.id).into_iter().flatten().collect();
@@ -121,11 +119,9 @@ impl Board {
                             .filter(|step| step.thread_id == thread.id)
                             .collect()
                     }),
-                    pull: own.and_then(|thread| thread.pull).and_then(|number| {
-                        self.issues
-                            .iter()
-                            .find(|other| other.repo == issue.repo && other.number == number)
-                    }),
+                    pull: own
+                        .and_then(|thread| thread.pull_id())
+                        .and_then(|id| self.issues.iter().find(|other| other.id == id)),
                     comments,
                     board: self,
                 }

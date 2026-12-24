@@ -8,7 +8,6 @@ use tokio::time::Instant;
 
 use crate::{
     agents::{Agents, repo_of},
-    dashboard,
     inbox::{self, Receipt, Source},
 };
 
@@ -17,7 +16,7 @@ const OVERLAP: Duration = Duration::from_secs(60);
 
 fn snapshot(issue: &Issue) -> anyhow::Result<IssueSnapshot> {
     Ok(IssueSnapshot {
-        repo: repo_of(issue)?,
+        repo: repo_of(&issue.repo)?,
         number: issue.number as u64,
         kind: match issue.kind {
             IssueKind::Issue => codehost::IssueKind::Issue,
@@ -204,11 +203,12 @@ impl Agents {
         };
         let incoming = inbox::incoming(self, Some(&change)).await?;
         let target: Target = change.target();
+        let issue = change.issue().clone();
         let bot = self.bot_login();
         let receipt =
             inbox::receive(&self.db, &bot, incoming, source, Some(change), merged).await?;
         if matches!(receipt, Receipt::Stored { read: true }) {
-            inbox::acknowledge(self, repo, &target).await;
+            inbox::acknowledge(self, &issue, &target).await;
         }
         Ok(())
     }
@@ -219,9 +219,9 @@ impl Agents {
         listed: &HashSet<String>,
     ) -> anyhow::Result<()> {
         let mut db = self.db.clone();
-        let name = repo.full_name();
+        let prefix = format!("{}#", repo.full_name());
         for comment in Comment::all().exec(&mut db).await? {
-            if dashboard::repo_of(&comment.issue_id) == name
+            if comment.issue_id.starts_with(&prefix)
                 && !listed.contains(&comment.id)
                 && !self.code_host.comment_exists(repo, &comment.id).await?
             {

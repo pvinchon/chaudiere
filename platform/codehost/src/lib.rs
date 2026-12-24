@@ -4,6 +4,7 @@ mod fake;
 mod github;
 pub mod github_webhook;
 mod health;
+mod tracker;
 
 pub use change::{
     Change, CiResult, CommentSnapshot, IssueKind, IssueSnapshot, Merged, Past, Post, Target,
@@ -13,6 +14,7 @@ pub use description::with_section;
 pub use fake::{Fake, FakePull};
 pub use github::GitHub;
 pub use health::{Check, MISE_CONFIGS, checks};
+pub use tracker::Tracker;
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -167,16 +169,6 @@ impl CodeHost {
         match self {
             CodeHost::GitHub(github) => github.pull_head(repo, number).await,
             CodeHost::Fake(fake) => fake.pull_head(repo, number),
-        }
-    }
-
-    pub async fn close_issue(&self, repo: &Repo, number: u64) -> anyhow::Result<()> {
-        match self {
-            CodeHost::GitHub(github) => github.close_issue(repo, number).await,
-            CodeHost::Fake(fake) => {
-                fake.close_issue(repo, number);
-                Ok(())
-            }
         }
     }
 

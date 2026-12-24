@@ -17,7 +17,7 @@ mod workers;
 use std::path::PathBuf;
 
 use agents::Agents;
-use codehost::{CodeHost, Fake, GitHub};
+use codehost::{CodeHost, Fake, GitHub, Tracker};
 use database::Db;
 use sign_in::{Provider, RouterBuilderSignInExt, SignIn};
 use topcoat::context::{Cx, context};
@@ -31,19 +31,28 @@ async fn main() {
         |_| std::env::temp_dir().join(format!("chaudiere-{}", std::process::id())),
         PathBuf::from,
     );
-    let (code_host, provider, session_secret, fake) = match required("CODE_HOST").as_str() {
+    let (tracker, code_host, provider, session_secret, fake) = match required("CODE_HOST").as_str()
+    {
         "github" => {
             let provider = Provider::GitHub(sign_in::GitHub::new(
                 required("GITHUB_APP_CLIENT_ID"),
                 required("GITHUB_APP_CLIENT_SECRET"),
             ));
-            (CodeHost::GitHub(github()), provider, session_secret(), None)
+            let github = github();
+            (
+                Tracker::GitHub(github.clone()),
+                CodeHost::GitHub(github),
+                provider,
+                session_secret(),
+                None,
+            )
         }
         "fake" => {
             let remotes = std::env::var("FAKE_REMOTES")
                 .map_or_else(|_| data.join("fake-remotes"), PathBuf::from);
             let fake = Fake::new(remotes);
             (
+                Tracker::Fake(fake.clone()),
                 CodeHost::Fake(fake.clone()),
                 Provider::Fake,
                 "fake".to_owned(),
@@ -55,6 +64,7 @@ async fn main() {
     let port = std::env::var("PORT").unwrap_or_else(|_| "3000".to_owned());
     let agents = Agents {
         db: db.clone(),
+        tracker,
         code_host: code_host.clone(),
         bot: required("GITHUB_APP_SLUG"),
         command: std::env::var("AGENT_COMMAND").unwrap_or_else(|_| "claude".to_owned()),
