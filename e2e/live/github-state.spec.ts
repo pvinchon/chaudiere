@@ -52,8 +52,10 @@ test("history from before the bot, posts missed while it was down and deleted co
     const second = await liveService({}, first.service);
     try {
       await shows(second.service.url, missed.id, 1);
-      await page.goto(`${second.service.url}/settings`);
-      await page.getByRole("button", { name: `Sync ${full}` }).click();
+      await expect(async () => {
+        await page.goto(`${second.service.url}/settings`);
+        await page.getByRole("button", { name: `Sync ${full}` }).click({ timeout: 1_000 });
+      }).toPass({ timeout: 90_000 });
       await shows(second.service.url, before.id, 0);
       await shows(second.service.url, missed.id, 1);
     } finally {

@@ -46,6 +46,7 @@ test("no agent runs on a repo until its first sync is done", async ({ page, serv
   await failHistory(service, true);
   await send(service, issueOpened(1, "Feature", "@chaudiere-bot add it"));
   await waitForSync(page, service, "failed");
+  await expect(repo(page).locator('[data-pill="failed"]')).toBeVisible();
   await expect(repo(page)).toContainText("the fake code host is down");
   await waitForState(page, service, 1, "queued", "interviewer");
   await expect(issue(page, 1).locator("[data-step]")).toHaveCount(0);

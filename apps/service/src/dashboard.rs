@@ -50,13 +50,13 @@ pub fn status_of(thread: &Thread, now: Timestamp) -> &'static str {
 
 pub fn pill_style(status: &str) -> (&'static str, &'static str) {
     match status {
-        "working" => ("bg-[#1d76db]/10 text-[#1d76db]", "bg-[#1d76db]"),
+        "working" | "syncing" => ("bg-[#1d76db]/10 text-[#1d76db]", "bg-[#1d76db]"),
         "needs interview" | "needs review" => ("bg-[#fbca04]/20 text-[#946c00]", "bg-[#fbca04]"),
-        "stuck" => ("bg-[#f9a03f]/15 text-[#b35900]", "bg-[#f9a03f]"),
+        "stuck" | "failed" => ("bg-[#f9a03f]/15 text-[#b35900]", "bg-[#f9a03f]"),
         "needs admin" => ("bg-[#b60205]/10 text-[#b60205]", "bg-[#b60205]"),
-        "done" => ("bg-[#0e8a16]/10 text-[#0e8a16]", "bg-[#0e8a16]"),
+        "done" | "synced" => ("bg-[#0e8a16]/10 text-[#0e8a16]", "bg-[#0e8a16]"),
         "cancelled" => ("border border-[#9ca3af] text-[#6b7280]", "bg-[#9ca3af]"),
-        "queued" => ("bg-[#d4d4d4]/30 text-[#4b5563]", "bg-[#d4d4d4]"),
+        "queued" | "waiting" => ("bg-[#d4d4d4]/30 text-[#4b5563]", "bg-[#d4d4d4]"),
         NOT_PICKED_UP => (
             "bg-[#f3f4f6] text-[#6b7280]",
             "border border-[#9ca3af] bg-white",
