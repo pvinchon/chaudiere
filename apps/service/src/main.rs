@@ -16,7 +16,7 @@ mod workers;
 
 use std::path::PathBuf;
 
-use agents::Agents;
+use agents::{AgentCli, Agents};
 use codehost::{CodeHost, Fake, GitHub, Tracker};
 use database::Db;
 use sign_in::{Provider, RouterBuilderSignInExt, SignIn};
@@ -67,8 +67,10 @@ async fn main() {
         tracker,
         code_host: code_host.clone(),
         bot: required("GITHUB_APP_SLUG"),
-        command: std::env::var("AGENT_COMMAND").unwrap_or_else(|_| "claude".to_owned()),
-        proxy_url: format!("http://127.0.0.1:{port}{}", proxy::PREFIX),
+        cli: AgentCli::Claude {
+            command: std::env::var("AGENT_COMMAND").unwrap_or_else(|_| "claude".to_owned()),
+            proxy_url: format!("http://127.0.0.1:{port}{}", proxy::PREFIX),
+        },
         prompts: std::env::var("PROMPTS_DIR").map_or_else(
             |_| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../prompts")),
             PathBuf::from,
