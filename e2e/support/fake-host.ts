@@ -101,3 +101,53 @@ export async function labels(service: Service, on: string): Promise<string[]> {
 export async function labelLog(service: Service): Promise<string[]> {
   return (await fetch(`${service.url}/_fake/labels`)).json();
 }
+
+async function change(service: Service, route: string, body: object) {
+  const response = await fetch(`${service.url}/_fake/${route}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) throw new Error(`${route} failed: ${response.status} ${await response.text()}`);
+}
+
+const acme = { owner: "acme", name: "app" };
+
+type PastIssue = { title?: string; body?: string; open?: boolean; pull?: boolean; merged?: boolean; author?: string; at?: Date };
+
+export function pastIssue(
+  service: Service,
+  number: number,
+  { title = `Issue ${number}`, body = "", open = true, pull = false, merged = false, author = "ann", at = new Date() }: PastIssue = {},
+) {
+  const issue = {
+    repo: acme,
+    number,
+    kind: pull ? "PullRequest" : "Issue",
+    title,
+    body,
+    open,
+    author,
+    author_can_write: author === "ann",
+    url: `https://github.com/acme/app/issues/${number}`,
+    labels: [],
+    updated_at: at,
+  };
+  return change(service, "past", { ...acme, past: { Issue: { issue, merged } } });
+}
+
+export function pastComment(service: Service, number: number, id: number, body: string, at = new Date()) {
+  const comment = {
+    id: `github:${id}`,
+    author: "ann",
+    author_can_write: true,
+    body,
+    url: `https://github.com/acme/app/issues/${number}#c${id}`,
+    created_at: at,
+  };
+  return change(service, "past", { ...acme, past: { Comment: { number, comment } } });
+}
+
+export const deleteComment = (service: Service, id: number) => change(service, "delete", { comment: `github:${id}` });
+
+export const failHistory = (service: Service, failing: boolean) => change(service, "fail-history", { failing });

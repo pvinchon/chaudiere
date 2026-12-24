@@ -17,4 +17,6 @@ pub struct Comment {
     pub writer: Option<bool>,
 
     pub created_at: Timestamp,
+
+    pub stored_at: Timestamp,
 }

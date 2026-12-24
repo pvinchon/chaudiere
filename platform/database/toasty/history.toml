@@ -94,3 +94,8 @@ snapshot_name = "0017_snapshot.toml"
 id = 4810840368881755608
 name = "0018_writers_replace_the_screener.sql"
 snapshot_name = "0018_snapshot.toml"
+
+[[migrations]]
+id = 8968545441980567287
+name = "0019_repos_and_comment_dates.sql"
+snapshot_name = "0019_snapshot.toml"

@@ -6,13 +6,15 @@ pub mod github_webhook;
 mod health;
 
 pub use change::{
-    Change, CiResult, CommentSnapshot, IssueKind, IssueSnapshot, Merged, Post, Target, mentions,
+    Change, CiResult, CommentSnapshot, IssueKind, IssueSnapshot, Merged, Past, Post, Target,
+    mentions,
 };
 pub use description::with_section;
 pub use fake::{Fake, FakePull};
 pub use github::GitHub;
 pub use health::{Check, MISE_CONFIGS, checks};
 
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -37,6 +39,20 @@ pub struct Pull {
     pub url: String,
 }
 
+pub enum History {
+    GitHub(Box<github::GitHubHistory>),
+    Fake(Option<Vec<Past>>),
+}
+
+impl History {
+    pub async fn next(&mut self) -> anyhow::Result<Option<Vec<Past>>> {
+        match self {
+            History::GitHub(history) => history.next().await,
+            History::Fake(past) => Ok(past.take()),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub enum CodeHost {
     GitHub(GitHub),
@@ -48,6 +64,22 @@ impl CodeHost {
         match self {
             CodeHost::GitHub(github) => github.repos().await,
             CodeHost::Fake(fake) => Ok(fake.repos()),
+        }
+    }
+
+    pub async fn history(&self, repo: &Repo, since: Option<Timestamp>) -> anyhow::Result<History> {
+        match self {
+            CodeHost::GitHub(github) => Ok(History::GitHub(Box::new(
+                github.history(repo, since).await?,
+            ))),
+            CodeHost::Fake(fake) => Ok(History::Fake(Some(fake.history(repo, since)?))),
+        }
+    }
+
+    pub async fn comment_exists(&self, repo: &Repo, id: &str) -> anyhow::Result<bool> {
+        match self {
+            CodeHost::GitHub(github) => github.comment_exists(repo, id).await,
+            CodeHost::Fake(fake) => Ok(fake.comment_exists(id)),
         }
     }
 

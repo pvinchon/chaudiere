@@ -133,6 +133,7 @@ impl Agents {
                             .url(posted.url)
                             .writer(Some(true))
                             .created_at(now)
+                            .stored_at(now)
                             .exec(&mut db)
                             .await?;
                         posted.id

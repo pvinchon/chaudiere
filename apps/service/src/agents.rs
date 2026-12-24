@@ -1,7 +1,7 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, atomic::AtomicBool},
     time::Duration,
 };
 
@@ -50,6 +50,8 @@ pub struct Pool {
     pub poll: Duration,
     pub busy: Mutex<HashMap<i64, tokio::task::AbortHandle>>,
     pub wake: Notify,
+    pub relist: AtomicBool,
+    pub sync: Notify,
 }
 
 impl Pool {
@@ -68,6 +70,8 @@ impl Pool {
             poll: Duration::from_millis(number("POLL_MS", 1000)),
             busy: Mutex::default(),
             wake: Notify::new(),
+            relist: AtomicBool::new(true),
+            sync: Notify::new(),
         }
     }
 }
@@ -247,6 +251,7 @@ impl Agents {
 
     pub fn kick(&self) {
         self.pool.wake.notify_one();
+        self.pool.sync.notify_one();
     }
 
     pub async fn heartbeat(&self, token: &str) -> bool {
@@ -278,11 +283,19 @@ impl Agents {
             .seen_at(Timestamp::now())
             .exec(&mut db)
             .await?;
+        let ready: HashSet<String> = database::Repo::all()
+            .exec(&mut db)
+            .await?
+            .into_iter()
+            .filter(|repo| repo.synced_from.is_some())
+            .map(|repo| repo.name)
+            .collect();
         let now = Timestamp::now();
         let mut waiting: Vec<Thread> = Thread::all()
             .exec(&mut db)
             .await?
             .into_iter()
+            .filter(|thread| ready.contains(crate::dashboard::repo_of(&thread.issue_id)))
             .filter(|thread| {
                 thread.state == ThreadState::Queued
                     || (thread.state == ThreadState::Running
@@ -468,6 +481,7 @@ impl Agents {
             .url(posted.url)
             .writer(Some(true))
             .created_at(Timestamp::now())
+            .stored_at(Timestamp::now())
             .exec(&mut db)
             .await?;
         Ok(())
@@ -642,7 +656,7 @@ impl Agents {
                 let new: Vec<String> = context
                     .comments
                     .iter()
-                    .filter(|comment| comment.created_at > session.updated_at)
+                    .filter(|comment| comment.stored_at > session.updated_at)
                     .map(|comment| written(&bot, comment))
                     .collect();
                 if new.is_empty() {

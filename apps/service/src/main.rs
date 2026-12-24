@@ -6,7 +6,9 @@ mod inbox;
 mod issues;
 mod metrics;
 mod proxy;
+mod settings;
 mod sign_in;
+mod sync;
 mod threads;
 mod timeline;
 mod webhooks;
@@ -90,6 +92,7 @@ async fn main() {
         None => router,
     };
     let worker = tokio::spawn(agents.clone().work());
+    let syncer = tokio::spawn(agents.clone().keep_synced());
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
         .expect("cannot listen for SIGTERM");
     tokio::select! {
@@ -98,7 +101,9 @@ async fn main() {
         _ = tokio::signal::ctrl_c() => {}
     }
     worker.abort();
+    syncer.abort();
     let _ = worker.await;
+    let _ = syncer.await;
     agents.shut_down().await;
 }
 

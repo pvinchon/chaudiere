@@ -152,3 +152,8 @@ export async function deliver(
   });
   return { status: response.status, text: await response.text(), delivery };
 }
+
+export const reposAdded = () => ({
+  event: "installation_repositories",
+  payload: { action: "added", repositories_added: [{ full_name: "acme/app" }] },
+});

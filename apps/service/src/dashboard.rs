@@ -25,12 +25,13 @@ pub const STATUSES: [&str; 8] = [
     "cancelled",
 ];
 
-const NAV: [(&str, &str); 5] = [
+const NAV: [(&str, &str); 6] = [
     ("/", "Threads"),
     ("/issues", "Issues"),
     ("/pulls", "PRs"),
     ("/metrics", "Metrics"),
     ("/workers", "Workers"),
+    ("/settings", "Settings"),
 ];
 
 pub fn router() -> RouterBuilder {

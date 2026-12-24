@@ -1,8 +1,11 @@
 use hmac::{Hmac, Mac};
+use jiff::Timestamp;
 use serde::Deserialize;
 use sha2::Sha256;
 
-use crate::{Change, CiResult, CommentSnapshot, IssueKind, IssueSnapshot, Merged, Post, Repo};
+use crate::{
+    Change, CiResult, CommentSnapshot, IssueKind, IssueSnapshot, Merged, Past, Post, Repo,
+};
 
 pub fn signature_is_valid(secret: &str, body: &[u8], header: &str) -> bool {
     let Some(hex_digest) = header.strip_prefix("sha256=") else {
@@ -44,25 +47,34 @@ struct Label {
 }
 
 #[derive(Deserialize)]
-struct Issue {
+struct PullRequest {
+    merged_at: Option<Timestamp>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Issue {
     number: u64,
     title: String,
     body: Option<String>,
     state: String,
-    user: User,
+    user: Option<User>,
     html_url: String,
     author_association: Option<String>,
-    pull_request: Option<serde_json::Value>,
+    pull_request: Option<PullRequest>,
     labels: Option<Vec<Label>>,
+    updated_at: Option<Timestamp>,
 }
 
 #[derive(Deserialize)]
-struct Comment {
+pub(crate) struct Comment {
     id: u64,
-    user: User,
+    user: Option<User>,
     body: String,
     html_url: String,
     author_association: Option<String>,
+    created_at: Option<Timestamp>,
+    issue_url: Option<String>,
+    pull_request_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -72,6 +84,11 @@ struct Payload {
     issue: Option<Issue>,
     pull_request: Option<Issue>,
     comment: Option<Comment>,
+}
+
+fn login(user: &Option<User>) -> String {
+    user.as_ref()
+        .map_or_else(|| "ghost".to_owned(), |user| user.login.clone())
 }
 
 fn can_write(association: Option<&str>) -> bool {
@@ -88,7 +105,7 @@ fn kind_of(issue: &Issue) -> IssueKind {
 
 fn opened(action: &str, issue: &Issue) -> Option<Post> {
     (action == "opened").then(|| Post {
-        author: issue.user.login.clone(),
+        author: login(&issue.user),
         body: issue.body.clone().unwrap_or_default(),
         can_write: can_write(issue.author_association.as_deref()),
     })
@@ -96,25 +113,23 @@ fn opened(action: &str, issue: &Issue) -> Option<Post> {
 
 fn created(action: &str, comment: &Comment) -> Option<Post> {
     (action == "created").then(|| Post {
-        author: comment.user.login.clone(),
+        author: login(&comment.user),
         body: comment.body.clone(),
         can_write: can_write(comment.author_association.as_deref()),
     })
 }
 
-fn snapshot(repository: Repository, issue: Issue, kind: IssueKind) -> IssueSnapshot {
+fn snapshot(repo: Repo, issue: Issue, kind: IssueKind) -> IssueSnapshot {
     IssueSnapshot {
-        repo: Repo {
-            owner: repository.owner.login,
-            name: repository.name,
-        },
+        repo,
         number: issue.number,
         kind,
         title: issue.title,
         body: issue.body.unwrap_or_default(),
         open: issue.state == "open",
         author_can_write: can_write(issue.author_association.as_deref()),
-        author: issue.user.login,
+        author: login(&issue.user),
+        updated_at: issue.updated_at,
         url: issue.html_url,
         labels: issue
             .labels
@@ -125,10 +140,40 @@ fn snapshot(repository: Repository, issue: Issue, kind: IssueKind) -> IssueSnaps
 fn comment(comment: Comment, prefix: &str) -> CommentSnapshot {
     CommentSnapshot {
         id: format!("{prefix}{}", comment.id),
-        author: comment.user.login,
+        author: login(&comment.user),
+        author_can_write: can_write(comment.author_association.as_deref()),
+        created_at: comment.created_at,
         body: comment.body,
         url: comment.html_url,
     }
+}
+
+pub(crate) fn past_issue(repo: &Repo, issue: Issue) -> Past {
+    let kind = kind_of(&issue);
+    let merged = issue
+        .pull_request
+        .as_ref()
+        .is_some_and(|pull| pull.merged_at.is_some());
+    Past::Issue {
+        issue: snapshot(repo.clone(), issue, kind),
+        merged,
+    }
+}
+
+pub(crate) fn past_comment(found: Comment) -> Option<Past> {
+    let (on, prefix) = match (&found.issue_url, &found.pull_request_url) {
+        (Some(on), _) => (on, "github:"),
+        (None, Some(on)) => (on, "github:review:"),
+        (None, None) => return None,
+    };
+    Some(Past::Comment {
+        number: on.rsplit_once('/')?.1.parse().ok()?,
+        comment: comment(found, prefix),
+    })
+}
+
+pub fn changes_repos(event: &str) -> bool {
+    matches!(event, "installation" | "installation_repositories")
 }
 
 #[derive(Deserialize)]
@@ -213,6 +258,10 @@ pub fn parse(event: &str, body: &[u8]) -> anyhow::Result<Option<Change>> {
     let Some(repository) = payload.repository else {
         return Ok(None);
     };
+    let repository = Repo {
+        owner: repository.owner.login,
+        name: repository.name,
+    };
     let action = payload.action.unwrap_or_default();
     let change = match (event, payload.issue, payload.pull_request, payload.comment) {
         ("issues", Some(issue), _, _) => {
@@ -267,6 +316,54 @@ mod tests {
         format!(
             r#"{{"action": "{action}", "check_suite": {{"head_branch": "chaudiere/7", "head_sha": "abc123", "conclusion": {conclusion}}}, {REPOSITORY}}}"#
         )
+    }
+
+    #[test]
+    fn a_listed_pull_request_says_whether_it_merged() {
+        let repo = Repo {
+            owner: "acme".into(),
+            name: "app".into(),
+        };
+        for (extra, expected) in [
+            ("", (IssueKind::Issue, false)),
+            (
+                r#", "pull_request": {"merged_at": null}"#,
+                (IssueKind::PullRequest, false),
+            ),
+            (
+                r#", "pull_request": {"merged_at": "2026-01-02T03:04:05Z"}"#,
+                (IssueKind::PullRequest, true),
+            ),
+        ] {
+            let listed = serde_json::from_str(&issue(extra)).unwrap();
+            let Past::Issue { issue, merged } = past_issue(&repo, listed) else {
+                panic!("expected an issue");
+            };
+            assert_eq!((issue.kind, merged), expected);
+        }
+    }
+
+    #[test]
+    fn a_listed_comment_knows_its_issue_even_when_its_author_is_gone() {
+        for (on, id) in [
+            (r#""issue_url": "https://x/issues/7""#, "github:9"),
+            (
+                r#""pull_request_url": "https://x/pulls/7""#,
+                "github:review:9",
+            ),
+        ] {
+            let listed = format!(
+                r#"{{"id": 9, "user": null, "body": "b", "html_url": "u", "created_at": "2026-01-02T03:04:05Z", {on}}}"#
+            );
+            let Some(Past::Comment { number, comment }) =
+                past_comment(serde_json::from_str(&listed).unwrap())
+            else {
+                panic!("expected a comment");
+            };
+            assert_eq!((number, comment.id.as_str()), (7, id));
+            assert_eq!(comment.author, "ghost");
+            assert!(comment.created_at.is_some());
+        }
     }
 
     #[test]

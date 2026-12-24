@@ -6,10 +6,19 @@ use std::{
 };
 
 use anyhow::{Context, bail};
-use serde::{Deserialize, Serialize};
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use crate::{Posted, Pull, Repo, Target};
+use crate::{Past, Posted, Pull, Repo, Target};
 
+#[derive(Default, Serialize, Deserialize)]
+struct World {
+    past: Vec<(Repo, Past)>,
+    deleted: Vec<String>,
+    failing: bool,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 struct SeededRepo {
     repo: Repo,
     paths: Vec<String>,
@@ -29,8 +38,7 @@ pub struct FakePull {
 #[derive(Clone)]
 pub struct Fake {
     root: PathBuf,
-    repos: Arc<Mutex<Vec<SeededRepo>>>,
-    pulls: Arc<Mutex<()>>,
+    files: Arc<Mutex<()>>,
     ci_logs: Arc<Mutex<Vec<(String, String, String)>>>,
     closed: Arc<Mutex<Vec<String>>>,
     reactions: Arc<Mutex<Vec<String>>>,
@@ -38,6 +46,18 @@ pub struct Fake {
 }
 
 const FIRST_PULL: u64 = 1000;
+
+fn same(one: &Past, other: &Past) -> bool {
+    match (one, other) {
+        (Past::Issue { issue: one, .. }, Past::Issue { issue: other, .. }) => {
+            one.number == other.number
+        }
+        (Past::Comment { comment: one, .. }, Past::Comment { comment: other, .. }) => {
+            one.id == other.id
+        }
+        _ => false,
+    }
+}
 
 fn git(dir: &Path, args: &[&str]) -> anyhow::Result<()> {
     let output = Command::new("git")
@@ -59,8 +79,7 @@ impl Fake {
     pub fn new(root: PathBuf) -> Self {
         Self {
             root,
-            repos: Default::default(),
-            pulls: Default::default(),
+            files: Default::default(),
             ci_logs: Default::default(),
             closed: Default::default(),
             reactions: Default::default(),
@@ -68,18 +87,83 @@ impl Fake {
         }
     }
 
-    fn with_pulls<T>(&self, change: impl FnOnce(&mut Vec<FakePull>) -> T) -> T {
-        let _held = self.pulls.lock().unwrap();
-        let file = self.root.join("pulls.json");
-        let mut pulls = std::fs::read(&file)
+    fn with_file<F: Default + Serialize + DeserializeOwned, T>(
+        &self,
+        name: &str,
+        change: impl FnOnce(&mut F) -> T,
+    ) -> T {
+        let _held = self.files.lock().unwrap();
+        let file = self.root.join(name);
+        let mut content = std::fs::read(&file)
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
-        let result = change(&mut pulls);
+        let result = change(&mut content);
         std::fs::create_dir_all(&self.root).expect("the fake remotes folder");
-        std::fs::write(&file, serde_json::to_vec(&pulls).expect("pulls as JSON"))
-            .expect("the fake pulls file");
+        std::fs::write(
+            &file,
+            serde_json::to_vec(&content).expect("content as JSON"),
+        )
+        .expect("the fake file");
         result
+    }
+
+    fn with_pulls<T>(&self, change: impl FnOnce(&mut Vec<FakePull>) -> T) -> T {
+        self.with_file("pulls.json", change)
+    }
+
+    fn seeded(&self) -> Vec<SeededRepo> {
+        self.with_file("repos.json", |repos: &mut Vec<SeededRepo>| repos.clone())
+    }
+
+    fn with_world<T>(&self, change: impl FnOnce(&mut World) -> T) -> T {
+        self.with_file("world.json", change)
+    }
+
+    pub fn write(&self, repo: Repo, post: Past) {
+        self.with_world(|world| {
+            world
+                .past
+                .retain(|(on, known)| *on != repo || !same(known, &post));
+            world.past.push((repo, post));
+        });
+    }
+
+    pub fn delete_comment(&self, id: &str) {
+        self.with_world(|world| {
+            world.past.retain(
+                |(_, past)| !matches!(past, Past::Comment { comment, .. } if comment.id == id),
+            );
+            world.deleted.push(id.to_owned());
+        });
+    }
+
+    pub fn fail_history(&self, failing: bool) {
+        self.with_world(|world| world.failing = failing);
+    }
+
+    pub fn comment_exists(&self, id: &str) -> bool {
+        self.with_world(|world| !world.deleted.iter().any(|deleted| deleted == id))
+    }
+
+    pub fn history(&self, repo: &Repo, since: Option<Timestamp>) -> anyhow::Result<Vec<Past>> {
+        let (failing, mut past) = self.with_world(|world| {
+            let past = world.past.iter().filter(|(on, _)| on == repo);
+            let past: Vec<Past> = past.map(|(_, past)| past.clone()).collect();
+            (world.failing, past)
+        });
+        if failing {
+            bail!("the fake code host is down");
+        }
+        past.retain(|past| {
+            let at = match past {
+                Past::Issue { issue, .. } => issue.updated_at,
+                Past::Comment { comment, .. } => comment.created_at,
+            };
+            at >= since
+        });
+        past.sort_by_key(|past| matches!(past, Past::Comment { .. }));
+        Ok(past)
     }
 
     fn remote(&self, repo: &Repo) -> PathBuf {
@@ -108,21 +192,24 @@ impl Fake {
         let url = remote.to_string_lossy().into_owned();
         git(&draft, &["push", "-q", &url, "main"])?;
         std::fs::remove_dir_all(&draft)?;
-        self.repos.lock().unwrap().push(SeededRepo { repo, paths });
+        self.with_file("repos.json", |repos: &mut Vec<SeededRepo>| {
+            repos.push(SeededRepo { repo, paths })
+        });
         Ok(())
     }
 
     pub fn repos(&self) -> Vec<Repo> {
-        let repos = self.repos.lock().unwrap();
-        repos.iter().map(|seeded| seeded.repo.clone()).collect()
+        self.seeded()
+            .into_iter()
+            .map(|seeded| seeded.repo)
+            .collect()
     }
 
     pub fn paths(&self, repo: &Repo) -> Vec<String> {
-        let repos = self.repos.lock().unwrap();
-        repos
-            .iter()
+        self.seeded()
+            .into_iter()
             .find(|seeded| &seeded.repo == repo)
-            .map(|seeded| seeded.paths.clone())
+            .map(|seeded| seeded.paths)
             .unwrap_or_default()
     }
 
