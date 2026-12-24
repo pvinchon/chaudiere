@@ -1,4 +1,4 @@
-use codehost::{Change, CiResult, CommentSnapshot, IssueSnapshot, Merged, mentions};
+use codehost::{Change, CiResult, CommentSnapshot, IssueSnapshot, Merged, Target, mentions};
 use database::{Comment, Db, Delivery, Issue, IssueKind, Labels, Thread, ThreadState};
 use jiff::Timestamp;
 use toasty::Executor;
@@ -10,9 +10,25 @@ pub enum Receipt {
     Duplicate,
 }
 
+#[derive(Clone, Copy)]
+pub enum Source<'a> {
+    Delivery { id: &'a str, event: &'a str },
+    Sync { fetched: Timestamp, first: bool },
+}
+
 pub struct Incoming {
     pub mention: bool,
     pub writer: bool,
+}
+
+async fn record_once(db: &mut impl Executor, id: &str, kind: &str) -> toasty::Result<bool> {
+    let recorded = Delivery::upsert_by_delivery_id(id.to_owned())
+        .kind(kind.to_owned())
+        .received_at(Timestamp::now())
+        .or_ignore()
+        .exec(db)
+        .await?;
+    Ok(recorded.is_some())
 }
 
 fn kind(kind: codehost::IssueKind) -> IssueKind {
@@ -27,6 +43,7 @@ async fn store_issue(
     bot: &str,
     issue: &IssueSnapshot,
     writer: Option<bool>,
+    updated_at: Timestamp,
 ) -> toasty::Result<()> {
     let known = Issue::filter_by_id(issue.id()).first().exec(db).await?;
     let writer = (issue.author == bot || issue.author_can_write)
@@ -43,14 +60,21 @@ async fn store_issue(
         .author(issue.author.clone())
         .url(issue.url.clone())
         .writer(writer)
-        .updated_at(Timestamp::now())
+        .updated_at(updated_at)
         .exec(db)
         .await?;
     if let Some(labels) = &issue.labels {
-        Labels::upsert_by_issue_id(issue.id())
-            .names(labels.join("\n"))
-            .exec(db)
-            .await?;
+        if labels.is_empty() {
+            Labels::filter_by_issue_id(issue.id())
+                .delete()
+                .exec(db)
+                .await?;
+        } else {
+            Labels::upsert_by_issue_id(issue.id())
+                .names(labels.join("\n"))
+                .exec(db)
+                .await?;
+        }
     }
     Ok(())
 }
@@ -61,15 +85,21 @@ async fn store_comment(
     issue: &IssueSnapshot,
     comment: &CommentSnapshot,
     writer: Option<bool>,
+    old: bool,
 ) -> toasty::Result<()> {
     let known = Comment::filter_by_id(comment.id.clone())
         .first()
         .exec(db)
         .await?;
-    let created_at = known
+    let now = Timestamp::now();
+    let created_at = comment
+        .created_at
+        .or(known.as_ref().map(|known| known.created_at))
+        .unwrap_or(now);
+    let stored_at = known
         .as_ref()
-        .map_or_else(Timestamp::now, |known| known.created_at);
-    let writer = (comment.author == bot)
+        .map_or(if old { created_at } else { now }, |known| known.stored_at);
+    let writer = (comment.author == bot || comment.author_can_write)
         .then_some(true)
         .or(writer)
         .or(known.and_then(|known| known.writer));
@@ -80,6 +110,7 @@ async fn store_comment(
         .url(comment.url.clone())
         .writer(writer)
         .created_at(created_at)
+        .stored_at(stored_at)
         .exec(db)
         .await?;
     Ok(())
@@ -160,13 +191,7 @@ async fn thread_of(
 pub async fn receive_ci(db: &Db, delivery_id: &str, ci: CiResult) -> toasty::Result<Receipt> {
     let mut db = db.clone();
     let mut tx = db.transaction().await?;
-    let recorded = Delivery::upsert_by_delivery_id(delivery_id.to_owned())
-        .kind("check_suite".to_owned())
-        .received_at(Timestamp::now())
-        .or_ignore()
-        .exec(&mut tx)
-        .await?;
-    if recorded.is_none() {
+    if !record_once(&mut tx, delivery_id, "check_suite").await? {
         tx.rollback().await?;
         return Ok(Receipt::Duplicate);
     }
@@ -216,24 +241,28 @@ pub async fn receive_ci(db: &Db, delivery_id: &str, ci: CiResult) -> toasty::Res
     Ok(Receipt::Stored { read: false })
 }
 
+pub async fn acknowledge(agents: &Agents, repo: &codehost::Repo, target: &Target) {
+    if let Err(error) = agents.code_host.react(repo, target).await {
+        eprintln!(
+            "could not react to {target:?} in {}: {error:#}",
+            repo.full_name()
+        );
+    }
+}
+
 pub async fn receive(
     db: &Db,
     bot: &str,
     incoming: Option<Incoming>,
-    delivery_id: &str,
-    event: &str,
+    source: Source<'_>,
     change: Option<Change>,
     merged: Option<Merged>,
 ) -> toasty::Result<Receipt> {
     let mut db = db.clone();
     let mut tx = db.transaction().await?;
-    let recorded = Delivery::upsert_by_delivery_id(delivery_id.to_owned())
-        .kind(event.to_owned())
-        .received_at(Timestamp::now())
-        .or_ignore()
-        .exec(&mut tx)
-        .await?;
-    if recorded.is_none() {
+    if let Source::Delivery { id, event } = source
+        && !record_once(&mut tx, id, event).await?
+    {
         tx.rollback().await?;
         return Ok(Receipt::Duplicate);
     }
@@ -241,11 +270,12 @@ pub async fn receive(
         tx.commit().await?;
         return Ok(Receipt::Stored { read: false });
     };
-    let was_open = Issue::filter_by_id(change.issue().id())
+    database::add_repo(&mut tx, &change.issue().repo.full_name()).await?;
+    let known = Issue::filter_by_id(change.issue().id())
         .first()
         .exec(&mut tx)
-        .await?
-        .is_some_and(|issue| issue.open);
+        .await?;
+    let was_open = known.as_ref().is_some_and(|issue| issue.open);
     let poster = incoming
         .as_ref()
         .map(|incoming| incoming.writer)
@@ -256,13 +286,27 @@ pub async fn receive(
                 .map(|_| true)
         });
     let comment_is_post = matches!(change, Change::Comment { .. });
-    store_issue(
-        &mut tx,
-        bot,
-        change.issue(),
-        poster.filter(|_| !comment_is_post),
-    )
-    .await?;
+    let updated_at = match source {
+        Source::Delivery { .. } => Some(Timestamp::now()),
+        Source::Sync { .. } if comment_is_post => None,
+        Source::Sync { fetched, .. } => {
+            if known.is_some_and(|known| known.updated_at > fetched) {
+                tx.rollback().await?;
+                return Ok(Receipt::Stored { read: false });
+            }
+            Some(change.issue().updated_at.unwrap_or(fetched))
+        }
+    };
+    if let Some(updated_at) = updated_at {
+        store_issue(
+            &mut tx,
+            bot,
+            change.issue(),
+            poster.filter(|_| !comment_is_post),
+            updated_at,
+        )
+        .await?;
+    }
     if was_open
         && !change.issue().open
         && matches!(change, Change::Issue { .. })
@@ -301,12 +345,19 @@ pub async fn receive(
                 issue,
                 comment,
                 poster.filter(|_| comment_is_post),
+                matches!(source, Source::Sync { first: true, .. }),
             )
             .await?;
         }
     }
     let mut read = false;
-    if let Some(incoming) = incoming.filter(|incoming| incoming.writer) {
+    let post = match change.target() {
+        Target::Issue(_) => format!("post:{}", change.issue().id()),
+        Target::Comment(id) => format!("post:{id}"),
+    };
+    if let Some(incoming) = incoming.filter(|incoming| incoming.writer)
+        && record_once(&mut tx, &post, "post").await?
+    {
         let issue_id = change.issue().id();
         let thread = thread_of(&mut tx, change.issue()).await?;
         let now = Timestamp::now();

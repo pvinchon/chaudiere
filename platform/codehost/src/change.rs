@@ -1,12 +1,15 @@
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+
 use crate::Repo;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub enum IssueKind {
     Issue,
     PullRequest,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct IssueSnapshot {
     pub repo: Repo,
     pub number: u64,
@@ -18,6 +21,7 @@ pub struct IssueSnapshot {
     pub author_can_write: bool,
     pub url: String,
     pub labels: Option<Vec<String>>,
+    pub updated_at: Option<Timestamp>,
 }
 
 impl IssueSnapshot {
@@ -26,12 +30,26 @@ impl IssueSnapshot {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct CommentSnapshot {
     pub id: String,
     pub author: String,
+    pub author_can_write: bool,
     pub body: String,
     pub url: String,
+    pub created_at: Option<Timestamp>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub enum Past {
+    Issue {
+        issue: IssueSnapshot,
+        merged: bool,
+    },
+    Comment {
+        number: u64,
+        comment: CommentSnapshot,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

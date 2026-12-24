@@ -1,11 +1,15 @@
 use anyhow::Context;
-use std::sync::Arc;
+use std::{collections::VecDeque, sync::Arc};
 
+use jiff::Timestamp;
 use jsonwebtoken::EncodingKey;
-use octocrab::{Octocrab, models::AppId};
+use octocrab::{Octocrab, Page, models::AppId};
 use serde::Deserialize;
 
-use crate::{Posted, Pull, Repo, Target};
+use crate::{
+    Past, Posted, Pull, Repo, Target,
+    github_webhook::{Comment, Issue, past_comment, past_issue},
+};
 
 #[derive(Clone)]
 pub struct GitHub {
@@ -103,6 +107,65 @@ const EMPTY_REPOSITORY: u16 = 409;
 
 fn is_missing(error: &octocrab::Error) -> bool {
     matches!(error, octocrab::Error::GitHub { source, .. } if source.status_code.as_u16() == 404)
+}
+
+fn is_suspended(error: &octocrab::Error) -> bool {
+    matches!(error, octocrab::Error::GitHub { source, .. }
+        if source.status_code.as_u16() == 403 && source.message.contains("suspended"))
+}
+
+fn comment_route(repo: &Repo, id: &str) -> String {
+    let base = format!("/repos/{}/{}", repo.owner, repo.name);
+    match id.strip_prefix("github:review:") {
+        Some(id) => format!("{base}/pulls/comments/{id}"),
+        None => format!(
+            "{base}/issues/comments/{}",
+            id.trim_start_matches("github:")
+        ),
+    }
+}
+
+enum Listing {
+    Issues(String),
+    Comments(String),
+}
+
+pub struct GitHubHistory {
+    client: Octocrab,
+    repo: Repo,
+    listings: VecDeque<Listing>,
+}
+
+impl GitHubHistory {
+    pub async fn next(&mut self) -> anyhow::Result<Option<Vec<Past>>> {
+        let (found, next) = match self.listings.pop_front() {
+            None => return Ok(None),
+            Some(Listing::Issues(route)) => {
+                let page: Page<Issue> = self.client.get(route, None::<&()>).await?;
+                let found = page
+                    .items
+                    .into_iter()
+                    .map(|issue| past_issue(&self.repo, issue))
+                    .collect();
+                (
+                    found,
+                    page.next.map(|next| Listing::Issues(next.to_string())),
+                )
+            }
+            Some(Listing::Comments(route)) => {
+                let page: Page<Comment> = self.client.get(route, None::<&()>).await?;
+                let found = page.items.into_iter().filter_map(past_comment).collect();
+                (
+                    found,
+                    page.next.map(|next| Listing::Comments(next.to_string())),
+                )
+            }
+        };
+        if let Some(next) = next {
+            self.listings.push_front(next);
+        }
+        Ok(Some(found))
+    }
 }
 
 impl GitHub {
@@ -325,16 +388,12 @@ impl GitHub {
 
     pub async fn react(&self, repo: &Repo, target: &Target) -> anyhow::Result<()> {
         let client = self.installation_for(repo).await?;
-        let base = format!("/repos/{}/{}", repo.owner, repo.name);
         let route = match target {
-            Target::Issue(number) => format!("{base}/issues/{number}/reactions"),
-            Target::Comment(id) => match id.strip_prefix("github:review:") {
-                Some(id) => format!("{base}/pulls/comments/{id}/reactions"),
-                None => format!(
-                    "{base}/issues/comments/{}/reactions",
-                    id.trim_start_matches("github:")
-                ),
-            },
+            Target::Issue(number) => format!(
+                "/repos/{}/{}/issues/{number}/reactions",
+                repo.owner, repo.name
+            ),
+            Target::Comment(id) => format!("{}/reactions", comment_route(repo, id)),
         };
         let _: serde_json::Value = client
             .post(route, Some(&serde_json::json!({ "content": "eyes" })))
@@ -401,9 +460,11 @@ impl GitHub {
                     ("per_page", PAGE_SIZE.to_string()),
                     ("page", page.to_string()),
                 ];
-                let batch: RepositoriesPage = client
-                    .get("/installation/repositories", Some(&query))
-                    .await?;
+                let batch: RepositoriesPage =
+                    match client.get("/installation/repositories", Some(&query)).await {
+                        Err(error) if is_suspended(&error) => break,
+                        batch => batch?,
+                    };
                 let count = batch.repositories.len();
                 repos.extend(batch.repositories.into_iter().map(|raw| Repo {
                     owner: raw.owner.login,
@@ -416,6 +477,42 @@ impl GitHub {
         }
         repos.sort_by_key(Repo::full_name);
         Ok(repos)
+    }
+
+    pub async fn history(
+        &self,
+        repo: &Repo,
+        since: Option<Timestamp>,
+    ) -> anyhow::Result<GitHubHistory> {
+        let since = since.map_or_else(String::new, |since| {
+            format!("&since={}", since.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        });
+        let route = |list: &str| {
+            format!(
+                "/repos/{}/{}/{list}sort=created&direction=asc&per_page={PAGE_SIZE}{since}",
+                repo.owner, repo.name
+            )
+        };
+        Ok(GitHubHistory {
+            client: self.installation_for(repo).await?,
+            repo: repo.clone(),
+            listings: VecDeque::from([
+                Listing::Issues(route("issues?state=all&")),
+                Listing::Comments(route("issues/comments?")),
+                Listing::Comments(route("pulls/comments?")),
+            ]),
+        })
+    }
+
+    pub async fn comment_exists(&self, repo: &Repo, id: &str) -> anyhow::Result<bool> {
+        let client = self.installation_for(repo).await?;
+        let found: Result<serde_json::Value, _> =
+            client.get(comment_route(repo, id), None::<&()>).await;
+        match found {
+            Ok(_) => Ok(true),
+            Err(error) if is_missing(&error) => Ok(false),
+            Err(error) => Err(error.into()),
+        }
     }
 
     pub async fn paths(&self, repo: &Repo) -> anyhow::Result<Vec<String>> {

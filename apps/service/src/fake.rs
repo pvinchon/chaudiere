@@ -1,4 +1,4 @@
-use codehost::{Fake, FakePull, Repo};
+use codehost::{Fake, FakePull, Past, Repo};
 use serde::Deserialize;
 use topcoat::{
     Result,
@@ -131,6 +131,45 @@ async fn fail_ci(cx: &Cx, Json(fail): Json<FailCi>) -> Result<&'static str> {
     };
     fake(cx)?.fail_ci(&repo, &fail.branch, &fail.log);
     Ok("failed")
+}
+
+#[derive(Deserialize)]
+struct Written {
+    owner: String,
+    name: String,
+    past: Past,
+}
+
+#[route(POST "/_fake/past", with(Public))]
+async fn write(cx: &Cx, Json(written): Json<Written>) -> Result<&'static str> {
+    let repo = Repo {
+        owner: written.owner,
+        name: written.name,
+    };
+    fake(cx)?.write(repo, written.past);
+    Ok("written")
+}
+
+#[derive(Deserialize)]
+struct Deleted {
+    comment: String,
+}
+
+#[route(POST "/_fake/delete", with(Public))]
+async fn delete(cx: &Cx, Json(deleted): Json<Deleted>) -> Result<&'static str> {
+    fake(cx)?.delete_comment(&deleted.comment);
+    Ok("deleted")
+}
+
+#[derive(Deserialize)]
+struct Failing {
+    failing: bool,
+}
+
+#[route(POST "/_fake/fail-history", with(Public))]
+async fn fail_history(cx: &Cx, Json(set): Json<Failing>) -> Result<&'static str> {
+    fake(cx)?.fail_history(set.failing);
+    Ok("set")
 }
 
 #[derive(Deserialize)]

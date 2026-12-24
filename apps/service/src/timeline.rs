@@ -92,9 +92,14 @@ pub async fn items(db: &Db, thread: &Thread, bot: &str) -> anyhow::Result<Vec<It
         summary: None,
         run: None,
     }];
-    for comment in Comment::all().exec(&mut db).await? {
-        let here = comment.issue_id == thread.issue_id || Some(&comment.issue_id) == pull.as_ref();
-        if !here || statuses.contains(&comment.id) || comment.created_at < thread.created_at {
+    let mut comments = Comment::filter_by_issue_id(thread.issue_id.clone())
+        .exec(&mut db)
+        .await?;
+    if let Some(pull) = pull.filter(|pull| *pull != thread.issue_id) {
+        comments.extend(Comment::filter_by_issue_id(pull).exec(&mut db).await?);
+    }
+    for comment in comments {
+        if statuses.contains(&comment.id) || comment.stored_at < thread.created_at {
             continue;
         }
         items.push(Item {
@@ -104,7 +109,7 @@ pub async fn items(db: &Db, thread: &Thread, bot: &str) -> anyhow::Result<Vec<It
                 Kind::Person
             },
             key: key("comment", &comment.id),
-            at: comment.created_at,
+            at: comment.stored_at,
             who: comment.author,
             what: format!("commented on #{}", number(&comment.issue_id)),
             detail: Some(comment.body),

@@ -9,6 +9,7 @@ publish.workspace = true
 anyhow.workspace = true
 hex = "0.4"
 hmac = "0.12"
+jiff = { workspace = true, features = ["serde"] }
 jsonwebtoken = { version = "10", default-features = false, features = ["use_pem"] }
 octocrab = "0.55.6"
 reqwest = "0.13"

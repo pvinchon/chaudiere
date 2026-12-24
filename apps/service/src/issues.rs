@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use database::{Comment, Issue, IssueKind, StateChange, Status, Step, Thread, ThreadState};
 use jiff::Timestamp;
@@ -19,7 +19,7 @@ use crate::{
 
 pub struct Board {
     issues: Vec<Issue>,
-    comments: Vec<Comment>,
+    comments: HashMap<String, Vec<Comment>>,
     statuses: HashSet<String>,
     threads: Vec<Thread>,
     changes: Vec<StateChange>,
@@ -44,8 +44,15 @@ async fn load(cx: &Cx) -> Result<Board> {
     let mut db = crate::db(cx);
     let mut issues = Issue::all().exec(&mut db).await?;
     issues.sort_by_key(|issue| std::cmp::Reverse(issue.updated_at));
-    let mut comments = Comment::all().exec(&mut db).await?;
-    comments.sort_by_key(|comment| comment.created_at);
+    let mut all = Comment::all().exec(&mut db).await?;
+    all.sort_by_key(|comment| comment.created_at);
+    let mut comments: HashMap<String, Vec<Comment>> = HashMap::new();
+    for comment in all {
+        comments
+            .entry(comment.issue_id.clone())
+            .or_default()
+            .push(comment);
+    }
     let statuses = Status::all()
         .exec(&mut db)
         .await?
@@ -81,11 +88,8 @@ impl Board {
                             && thread.issue_id.rsplit_once('#').map(|(repo, _)| repo)
                                 == Some(issue.repo.as_str()))
                 });
-                let comments: Vec<&Comment> = self
-                    .comments
-                    .iter()
-                    .filter(|comment| comment.issue_id == issue.id)
-                    .collect();
+                let comments: Vec<&Comment> =
+                    self.comments.get(&issue.id).into_iter().flatten().collect();
                 let last = comments
                     .iter()
                     .map(|comment| comment.created_at)
@@ -146,6 +150,7 @@ impl Board {
                 row.issue.open
             } else {
                 row.status == status
+                    && (status != NOT_PICKED_UP || row.issue.open || kind == IssueKind::PullRequest)
             }
         };
         let mut names: Vec<&'static str> = Vec::new();

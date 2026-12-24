@@ -1,7 +1,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import { closeSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { freePort, root, startService } from "../support/service.ts";
+import { freePort, root, type Service, startService } from "../support/service.ts";
 import { pointWebhookAt } from "./app.ts";
 
 const lockPath = () =>
@@ -104,9 +104,10 @@ export function sharedTunnel() {
   return shared;
 }
 
-export async function liveService(env: Record<string, string> = {}) {
+export async function liveService(env: Record<string, string> = {}, join?: Service) {
   const tunnel = await sharedTunnel();
   const service = await startService({
+    join,
     env: {
       CODE_HOST: "github",
       GITHUB_WEBHOOK_SECRET: process.env.GITHUB_WEBHOOK_SECRET ?? "",

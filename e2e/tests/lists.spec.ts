@@ -2,7 +2,7 @@ import { expect, test } from "../support/fixtures.ts";
 import { checkSuite, issueComment, issueOpened, pullRequestMerged, pullRequestOpened } from "../support/github-payloads.ts";
 import { applyFilter, script, send, waitForState } from "../support/threads.ts";
 
-const nav = ["Threads", "Issues", "PRs", "Metrics", "Workers"];
+const nav = ["Threads", "Issues", "PRs", "Metrics", "Workers", "Settings"];
 
 test("every page is in the nav and the current one is marked", async ({ page, service }) => {
   for (const [path, current] of [
@@ -11,6 +11,7 @@ test("every page is in the nav and the current one is marked", async ({ page, se
     ["/pulls", "PRs"],
     ["/metrics", "Metrics"],
     ["/workers", "Workers"],
+    ["/settings", "Settings"],
   ]) {
     await page.goto(`${service.url}${path}`);
     const links = page.locator("header nav a");

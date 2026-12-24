@@ -1,3 +1,5 @@
+use std::sync::atomic::Ordering;
+
 use codehost::github_webhook;
 use topcoat::{
     Result,
@@ -11,7 +13,7 @@ use topcoat::{
 
 use crate::{
     agents::Agents,
-    inbox::{self, Receipt},
+    inbox::{self, Receipt, Source},
     sign_in::Public,
 };
 
@@ -48,19 +50,20 @@ async fn github(cx: &Cx, body: Bytes) -> Result<&'static str> {
             target = change
                 .as_ref()
                 .map(|change| (change.issue().repo.clone(), change.target()));
-            inbox::receive(&agents.db, &bot, incoming, delivery, event, change, merged).await?
+            let source = Source::Delivery {
+                id: delivery,
+                event,
+            };
+            inbox::receive(&agents.db, &bot, incoming, source, change, merged).await?
         }
     };
     match receipt {
         Receipt::Stored { read } => {
-            if read
-                && let Some((repo, target)) = &target
-                && let Err(error) = agents.code_host.react(repo, target).await
-            {
-                eprintln!(
-                    "could not react to {target:?} in {}: {error:#}",
-                    repo.full_name()
-                );
+            if read && let Some((repo, target)) = &target {
+                inbox::acknowledge(agents, repo, target).await;
+            }
+            if github_webhook::changes_repos(event) {
+                agents.pool.relist.store(true, Ordering::Relaxed);
             }
             agents.kick();
             Ok("stored")
