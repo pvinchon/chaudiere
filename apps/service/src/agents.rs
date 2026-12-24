@@ -536,6 +536,7 @@ impl Agents {
 
         match thread.stage.as_str() {
             INTERVIEWER => {
+                self.show_code(&context).await?;
                 let interview: Interview = self.converse(&context, INTERVIEWER, None).await?;
                 let bot = self.bot_login();
                 let asked_on_pull = comments

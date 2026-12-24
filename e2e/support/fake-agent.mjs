@@ -52,6 +52,7 @@ const script = (() => {
 
 const diagnostics = [
   `Fake agent on ${model}, turn ${turn} of this session.`,
+  `Code: ${execFileSync("git", ["ls-files"], { encoding: "utf8" }).trim().split("\n").join(", ")}.`,
   `Environment: ${Object.keys(process.env).sort().join(", ")}.`,
 ].join("\n\n");
 
