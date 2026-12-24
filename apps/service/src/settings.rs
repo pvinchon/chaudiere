@@ -9,7 +9,7 @@ use topcoat::{
 
 use crate::{
     agents::Agents,
-    dashboard::{ago, clock, heading},
+    dashboard::{ago, clock, heading, pill},
 };
 
 struct Row {
@@ -20,16 +20,14 @@ struct Row {
 
 fn row(repo: Repo, now: Timestamp) -> Row {
     let (state, shown) = if repo.is_syncing(now) {
-        ("syncing", "Syncing".to_owned())
+        ("syncing", String::new())
     } else if let Some(error) = &repo.error {
-        ("failed", format!("Failed, trying again soon: {error}"))
+        ("failed", format!("Trying again soon: {error}"))
     } else if repo.is_due() {
-        ("waiting", "Waiting to sync".to_owned())
+        ("waiting", String::new())
     } else {
-        let at = repo
-            .synced_at
-            .map_or_else(String::new, |at| format!(" {}", ago(at, now)));
-        ("synced", format!("Synced{at}"))
+        let at = repo.synced_at.map_or_else(String::new, |at| ago(at, now));
+        ("synced", at)
     };
     Row { repo, state, shown }
 }
@@ -49,8 +47,8 @@ async fn settings(cx: &Cx) -> Result<impl View> {
                 <thead>
                     <tr class="text-xs uppercase tracking-wider text-[#6b7280]">
                         <th class=(head)>"Repo"</th>
+                        <th class=(head)>"Status"</th>
                         <th class=(head)>"Issues and PRs"</th>
-                        <th class=(head)></th>
                     </tr>
                 </thead>
                 <tbody>
@@ -61,6 +59,24 @@ async fn settings(cx: &Cx) -> Result<impl View> {
                             data-sync=(*state)
                         >
                             <td class="px-4 py-3">(&repo.name)</td>
+                            <td class="px-4 py-3">
+                                <div class="flex items-center gap-3">
+                                    pill(status: state)
+                                    if matches!(*state, "synced" | "failed") {
+                                        <form
+                                            method="post"
+                                            action=(format!("/settings/repos/{}/sync", repo.name))
+                                        >
+                                            <button
+                                                aria-label=(format!("Sync {}", repo.name))
+                                                class="text-xs text-[#6b7280] underline hover:text-[#0066ff]"
+                                            >
+                                                "sync"
+                                            </button>
+                                        </form>
+                                    }
+                                </div>
+                            </td>
                             <td
                                 class="px-4 py-3 text-[#6b7280]"
                                 title=(repo.synced_at.map_or_else(String::new, clock))
@@ -71,19 +87,6 @@ async fn settings(cx: &Cx) -> Result<impl View> {
                                         "Agents start on this repo once its first sync is done."
                                     </span>
                                 }
-                            </td>
-                            <td class="px-4 py-3 text-right">
-                                <form
-                                    method="post"
-                                    action=(format!("/settings/repos/{}/sync", repo.name))
-                                >
-                                    <button
-                                        aria-label=(format!("Sync {}", repo.name))
-                                        class="rounded bg-[#f3f4f6] px-3 py-1.5 font-medium hover:bg-[#e5e7eb]"
-                                    >
-                                        "Sync"
-                                    </button>
-                                </form>
                             </td>
                         </tr>
                     }
