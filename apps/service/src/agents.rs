@@ -15,9 +15,12 @@ use serde::{Deserialize, de::DeserializeOwned};
 use tokio::sync::{Mutex, Notify};
 
 mod build;
+mod cli;
 mod labels;
 mod status;
 
+pub use cli::AgentCli;
+use cli::{Line, Run};
 pub use labels::state_label;
 
 pub const INTERVIEWER: &str = "interviewer";
@@ -37,8 +40,7 @@ pub struct Agents {
     pub tracker: Tracker,
     pub code_host: CodeHost,
     pub bot: String,
-    pub command: String,
-    pub proxy_url: String,
+    pub cli: AgentCli,
     pub prompts: PathBuf,
     pub data: PathBuf,
     pub pool: Arc<Pool>,
@@ -79,19 +81,6 @@ impl Pool {
     }
 }
 
-fn out_of_tokens(result: &str) -> bool {
-    let result = result.to_lowercase();
-    [
-        "usage limit",
-        "credit balance",
-        "rate limit",
-        "rate_limit",
-        "quota",
-    ]
-    .iter()
-    .any(|sign| result.contains(sign))
-}
-
 struct Prompt {
     model: String,
     body: String,
@@ -118,14 +107,6 @@ pub fn token() -> String {
     let mut bytes = [0u8; 24];
     getrandom::fill(&mut bytes).expect("the OS has randomness");
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-#[derive(Deserialize)]
-struct Output {
-    result: String,
-    session_id: String,
-    #[serde(default)]
-    is_error: bool,
 }
 
 #[derive(Deserialize)]
@@ -170,20 +151,6 @@ fn parse<T: DeserializeOwned>(result: &str) -> anyhow::Result<T> {
     let end = result.rfind('}').context("the agent gave no JSON")?;
     serde_json::from_str(&result[start..=end])
         .with_context(|| format!("the agent's answer was not what was asked for: {result}"))
-}
-
-fn find(dir: &Path, name: &str) -> Option<PathBuf> {
-    for entry in std::fs::read_dir(dir).ok()?.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            if let Some(found) = find(&path, name) {
-                return Some(found);
-            }
-        } else if path.file_name().is_some_and(|file| file == name) {
-            return Some(path);
-        }
-    }
-    None
 }
 
 #[derive(Deserialize)]
@@ -414,7 +381,7 @@ impl Agents {
 
     async fn crash(&self, thread: i64, error: anyhow::Error) {
         let mut db = self.db.clone();
-        let tokens = out_of_tokens(&format!("{error:#}"));
+        let tokens = self.cli.out_of_tokens(&format!("{error:#}"));
         let (state, comment) = if tokens {
             (
                 ThreadState::OutOfTokens,
@@ -777,10 +744,25 @@ impl Agents {
             std::fs::write(path, &previous.transcript)?;
         }
 
-        let mut command = tokio::process::Command::new(&self.command);
+        let mut command = self.cli.command(&Run {
+            message,
+            model: &prompt.model,
+            prompt: &prompt.body,
+            token: &context.thread.token,
+            resume: previous.map(|previous| previous.session_id.as_str()),
+            edits: matches!(
+                agent,
+                TESTER
+                    | IMPLEMENTER
+                    | TEST_REVIEWER
+                    | IMPLEMENTATION_REVIEWER
+                    | DESCRIBER
+                    | CI_FIXER
+                    | REBASER
+            ),
+        });
         command
             .current_dir(&work)
-            .env_clear()
             .env(
                 "PATH",
                 context
@@ -788,28 +770,7 @@ impl Agents {
                     .clone()
                     .unwrap_or_else(|| std::env::var("PATH").unwrap_or_default()),
             )
-            .env("HOME", &home)
-            .env("ANTHROPIC_BASE_URL", &self.proxy_url)
-            .env("ANTHROPIC_API_KEY", &context.thread.token)
-            .args(["-p", message])
-            .args(["--output-format", "stream-json", "--verbose"])
-            .args(["--model", &prompt.model])
-            .args(["--append-system-prompt", &prompt.body]);
-        if let Some(previous) = previous {
-            command.args(["--resume", &previous.session_id]);
-        }
-        if matches!(
-            agent,
-            TESTER
-                | IMPLEMENTER
-                | TEST_REVIEWER
-                | IMPLEMENTATION_REVIEWER
-                | DESCRIBER
-                | CI_FIXER
-                | REBASER
-        ) {
-            command.args(["--permission-mode", "bypassPermissions"]);
-        }
+            .env("HOME", &home);
         let mut child = command
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
@@ -827,14 +788,14 @@ impl Agents {
         let mut result = None;
         let mut db = self.db.clone();
         while let Some(line) = lines.next_line().await? {
-            let Ok(event) = serde_json::from_str::<serde_json::Value>(&line) else {
-                continue;
+            let events = match self.cli.read(&line)? {
+                Line::Output(output) => {
+                    result = Some(output);
+                    continue;
+                }
+                Line::Events(events) => events,
             };
-            if event["type"] == "result" {
-                result = Some(serde_json::from_value::<Output>(event).context("agent output")?);
-                continue;
-            }
-            for (kind, name, body) in run_events(&event) {
+            for (kind, name, body) in events {
                 RunEvent::create()
                     .step_id(step)
                     .at(Timestamp::now())
@@ -854,7 +815,9 @@ impl Agents {
         }
         let output = result.context("the agent printed no result")?;
         if let Some((key, _)) = session {
-            let file = find(&home, &format!("{}.jsonl", output.session_id))
+            let file = self
+                .cli
+                .session(&home, &output.session_id)
                 .context("the agent left no session")?;
             let mut db = self.db.clone();
             Session::upsert_by_id(key)
@@ -894,40 +857,6 @@ fn hide(text: &str, secrets: &[&str]) -> String {
         text = text.replace(secret, "***");
     }
     text
-}
-
-fn run_events(event: &serde_json::Value) -> Vec<(&'static str, Option<String>, String)> {
-    let Some(content) = event["message"]["content"].as_array() else {
-        return Vec::new();
-    };
-    content
-        .iter()
-        .filter_map(
-            |part| match (event["type"].as_str(), part["type"].as_str()) {
-                (Some("assistant"), Some("text")) => {
-                    Some(("text", None, part["text"].as_str()?.to_owned()))
-                }
-                (Some("assistant"), Some("tool_use")) => Some((
-                    "tool",
-                    part["name"].as_str().map(str::to_owned),
-                    serde_json::to_string_pretty(&part["input"]).ok()?,
-                )),
-                (Some("user"), Some("tool_result")) => {
-                    let output = match &part["content"] {
-                        serde_json::Value::String(text) => text.clone(),
-                        serde_json::Value::Array(parts) => parts
-                            .iter()
-                            .filter_map(|part| part["text"].as_str())
-                            .collect::<Vec<_>>()
-                            .join("\n"),
-                        _ => String::new(),
-                    };
-                    Some(("output", None, output))
-                }
-                _ => None,
-            },
-        )
-        .collect()
 }
 
 fn redact(text: &str) -> String {
