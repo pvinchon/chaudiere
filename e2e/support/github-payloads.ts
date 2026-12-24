@@ -87,7 +87,7 @@ export const commentDeleted = (number: number, title: string, id: number) => {
 export const sign = (secret: string, body: string) =>
   `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
 
-export function pullRequestMerged(number: number, title: string, branch: string, action = "closed") {
+export function pullRequestMerged(number: number, title: string, branch: string, action = "closed", merged = true) {
   return {
     event: "pull_request",
     payload: {
@@ -97,7 +97,7 @@ export function pullRequestMerged(number: number, title: string, branch: string,
         title,
         body: "",
         state: "closed",
-        merged: true,
+        merged,
         head: { ref: branch },
         user: { login: bot.login },
         html_url: `https://github.com/acme/app/pull/${number}`,

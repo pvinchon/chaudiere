@@ -79,6 +79,7 @@ pub enum Change {
     Issue {
         issue: IssueSnapshot,
         opened: Option<Post>,
+        closed: bool,
     },
     Comment {
         issue: IssueSnapshot,

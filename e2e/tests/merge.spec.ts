@@ -43,6 +43,27 @@ test("another webhook showing the PR merged, arriving before its closed webhook,
   await expect(botComments(page, 1).filter({ hasText: "All merged, so this issue is done." })).toHaveCount(1);
 });
 
+test("a label webhook showing the PR closed but not merged yet, sent while it merges, does not cancel the thread", async ({ page, service }) => {
+  await send(service, issueOpened(1, "Add the feature", "@chaudiere-bot add the feature file"));
+  await waitForState(page, service, 1, "waiting_on_user", "merge");
+  const [pull] = await pulls(service);
+
+  await merge(service, pull.number);
+  await send(service, pullRequestMerged(pull.number, pull.title, pull.head, "labeled", false));
+  await send(service, pullRequestMerged(pull.number, pull.title, pull.head));
+  await waitForState(page, service, 1, "done");
+});
+
+test("a PR closed without merging cancels the thread, also when a label webhook showed it closed first", async ({ page, service }) => {
+  await send(service, issueOpened(1, "Add the feature", "@chaudiere-bot add the feature file"));
+  await waitForState(page, service, 1, "waiting_on_user", "merge");
+  const [pull] = await pulls(service);
+
+  await send(service, pullRequestMerged(pull.number, pull.title, pull.head, "labeled", false));
+  await send(service, pullRequestMerged(pull.number, pull.title, pull.head, "closed", false));
+  await waitForState(page, service, 1, "cancelled");
+});
+
 test("the issue's close webhook, landing while the planner that closed it still runs, does not cancel the thread", async ({ page, service }) => {
   const slow = script({ slow: { planner: { port: service.port, ms: 3_000 } } });
   await send(service, issueOpened(1, "Add the feature", `@chaudiere-bot add the feature file${slow}`));

@@ -282,7 +282,6 @@ pub async fn receive(
         .first()
         .exec(&mut tx)
         .await?;
-    let was_open = known.as_ref().is_some_and(|issue| issue.open);
     let poster = incoming
         .as_ref()
         .map(|incoming| incoming.writer)
@@ -314,9 +313,7 @@ pub async fn receive(
         )
         .await?;
     }
-    if was_open
-        && !change.issue().open
-        && matches!(change, Change::Issue { .. })
+    if matches!(change, Change::Issue { closed: true, .. })
         && merged.is_none()
         && let Some(thread) = thread_of(&mut tx, change.issue()).await?
         && !matches!(thread.state, ThreadState::Done | ThreadState::Cancelled)
