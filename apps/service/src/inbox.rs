@@ -137,19 +137,22 @@ pub async fn incoming(
     }
     let writer = post.can_write
         || agents
-            .code_host
-            .can_write(&change.issue().repo, &post.author)
+            .can_steer(
+                kind(change.issue().kind),
+                &change.issue().repo,
+                &post.author,
+            )
             .await?;
     Ok(Some(Incoming { mention, writer }))
 }
 
 async fn queue_rebases(
     db: &mut impl Executor,
-    prefix: &str,
+    repo: &str,
     except: Option<i64>,
 ) -> toasty::Result<()> {
     for thread in Thread::all().exec(db).await? {
-        if thread.issue_id.starts_with(prefix)
+        if thread.repo == repo
             && Some(thread.id) != except
             && thread.state == ThreadState::WaitingOnUser
             && thread.stage == agents::MERGE
@@ -180,12 +183,12 @@ async fn thread_of(
     if issue.kind != codehost::IssueKind::PullRequest {
         return Ok(None);
     }
-    let prefix = format!("{}#", issue.repo.full_name());
+    let repo = issue.repo.full_name();
     Ok(Thread::filter_by_pull(Some(issue.number as i64))
         .exec(db)
         .await?
         .into_iter()
-        .find(|thread| thread.issue_id.starts_with(&prefix)))
+        .find(|thread| thread.repo == repo))
 }
 
 pub async fn receive_ci(db: &Db, delivery_id: &str, ci: CiResult) -> toasty::Result<Receipt> {
@@ -195,14 +198,14 @@ pub async fn receive_ci(db: &Db, delivery_id: &str, ci: CiResult) -> toasty::Res
         tx.rollback().await?;
         return Ok(Receipt::Duplicate);
     }
-    let prefix = format!("{}#", ci.repo.full_name());
+    let repo = ci.repo.full_name();
     let thread = Thread::filter_by_branch(Some(ci.branch.clone()))
         .exec(&mut tx)
         .await?
         .into_iter()
-        .find(|thread| thread.issue_id.starts_with(&prefix));
+        .find(|thread| thread.repo == repo);
     if thread.is_none() {
-        queue_rebases(&mut tx, &prefix, None).await?;
+        queue_rebases(&mut tx, &repo, None).await?;
     }
     if let Some(thread) = &thread {
         Thread::filter_by_id(thread.id)
@@ -241,11 +244,15 @@ pub async fn receive_ci(db: &Db, delivery_id: &str, ci: CiResult) -> toasty::Res
     Ok(Receipt::Stored { read: false })
 }
 
-pub async fn acknowledge(agents: &Agents, repo: &codehost::Repo, target: &Target) {
-    if let Err(error) = agents.code_host.react(repo, target).await {
+pub async fn acknowledge(agents: &Agents, issue: &IssueSnapshot, target: &Target) {
+    let reacted = match issue.kind {
+        codehost::IssueKind::Issue => agents.tracker.react(&issue.repo, target).await,
+        codehost::IssueKind::PullRequest => agents.code_host.react(&issue.repo, target).await,
+    };
+    if let Err(error) = reacted {
         eprintln!(
             "could not react to {target:?} in {}: {error:#}",
-            repo.full_name()
+            issue.repo.full_name()
         );
     }
 }
@@ -365,6 +372,7 @@ pub async fn receive(
             None if incoming.mention => {
                 Thread::create()
                     .issue_id(issue_id)
+                    .repo(change.issue().repo.full_name())
                     .state(ThreadState::Queued)
                     .stage(agents::INTERVIEWER)
                     .attempts(0)
@@ -418,18 +426,18 @@ pub async fn receive(
         };
     }
     if let Some(merged) = merged {
-        let prefix = format!("{}#", merged.repo.full_name());
+        let repo = merged.repo.full_name();
         let thread = Thread::filter_by_branch(Some(merged.branch))
             .exec(&mut tx)
             .await?
             .into_iter()
-            .find(|thread| thread.issue_id.starts_with(&prefix));
-        queue_rebases(&mut tx, &prefix, thread.as_ref().map(|thread| thread.id)).await?;
+            .find(|thread| thread.repo == repo);
+        queue_rebases(&mut tx, &repo, thread.as_ref().map(|thread| thread.id)).await?;
         if let Some(thread) = thread.filter(|thread| {
             thread.stage != agents::PLANNER
                 && !matches!(thread.state, ThreadState::Done | ThreadState::Cancelled)
         }) {
-            let on_their_pull = thread.issue_id == format!("{prefix}{}", merged.number);
+            let on_their_pull = thread.issue_id == format!("{repo}#{}", merged.number);
             let update = Thread::filter_by_id(thread.id)
                 .update()
                 .updated_at(Timestamp::now());

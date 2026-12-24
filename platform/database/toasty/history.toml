@@ -99,3 +99,8 @@ snapshot_name = "0018_snapshot.toml"
 id = 8968545441980567287
 name = "0019_repos_and_comment_dates.sql"
 snapshot_name = "0019_snapshot.toml"
+
+[[migrations]]
+id = 7047991784618082537
+name = "0020_thread_repo.sql"
+snapshot_name = "0020_snapshot.toml"

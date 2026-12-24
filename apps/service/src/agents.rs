@@ -6,8 +6,10 @@ use std::{
 };
 
 use anyhow::{Context, bail};
-use codehost::{CodeHost, Repo};
-use database::{Comment, Db, Instance, Issue, RunEvent, Session, Step, Thread, ThreadState};
+use codehost::{CodeHost, Repo, Tracker};
+use database::{
+    Comment, Db, Instance, Issue, IssueKind, RunEvent, Session, Step, Thread, ThreadState,
+};
 use jiff::Timestamp;
 use serde::{Deserialize, de::DeserializeOwned};
 use tokio::sync::{Mutex, Notify};
@@ -32,6 +34,7 @@ pub const DESCRIBER: &str = "describer";
 #[derive(Clone)]
 pub struct Agents {
     pub db: Db,
+    pub tracker: Tracker,
     pub code_host: CodeHost,
     pub bot: String,
     pub command: String,
@@ -205,7 +208,7 @@ impl Work<'_> {
     fn heading(&self) -> String {
         format!(
             "{} {} ({}), titled \"{}\".",
-            if self.issue.kind == database::IssueKind::Issue {
+            if self.issue.kind == IssueKind::Issue {
                 "Issue"
             } else {
                 "Pull request"
@@ -295,7 +298,7 @@ impl Agents {
             .exec(&mut db)
             .await?
             .into_iter()
-            .filter(|thread| ready.contains(crate::dashboard::repo_of(&thread.issue_id)))
+            .filter(|thread| ready.contains(&thread.repo))
             .filter(|thread| {
                 thread.state == ThreadState::Queued
                     || (thread.state == ThreadState::Running
@@ -467,14 +470,27 @@ impl Agents {
         Ok(())
     }
 
-    pub async fn reply(&self, issue: &Issue, body: &str) -> anyhow::Result<()> {
-        let repo = repo_of(issue)?;
-        let posted = self
-            .code_host
-            .comment(&repo, issue.number as u64, body)
-            .await?;
+    pub async fn can_steer(
+        &self,
+        kind: IssueKind,
+        repo: &Repo,
+        login: &str,
+    ) -> anyhow::Result<bool> {
+        match kind {
+            IssueKind::Issue => self.tracker.can_steer(repo, login).await,
+            IssueKind::PullRequest => self.code_host.can_write(repo, login).await,
+        }
+    }
+
+    pub async fn reply(&self, issue: &Issue, body: &str) -> anyhow::Result<String> {
+        let repo = repo_of(&issue.repo)?;
+        let number = issue.number as u64;
+        let posted = match issue.kind {
+            IssueKind::Issue => self.tracker.comment(&repo, number, body).await?,
+            IssueKind::PullRequest => self.code_host.comment(&repo, number, body).await?,
+        };
         let mut db = self.db.clone();
-        Comment::upsert_by_id(posted.id)
+        Comment::upsert_by_id(posted.id.clone())
             .issue_id(issue.id.clone())
             .author(self.bot_login())
             .body(body.to_owned())
@@ -484,7 +500,7 @@ impl Agents {
             .stored_at(Timestamp::now())
             .exec(&mut db)
             .await?;
-        Ok(())
+        Ok(posted.id)
     }
 
     async fn step(&self, thread_id: i64) -> anyhow::Result<bool> {
@@ -509,10 +525,10 @@ impl Agents {
         }
         let mut thread = thread;
         let mut issue = Issue::get_by_id(&mut db, &thread.issue_id).await?;
-        if issue.kind == database::IssueKind::PullRequest && thread.pull.is_none() {
+        if issue.kind == IssueKind::PullRequest && thread.pull.is_none() {
             let head = self
                 .code_host
-                .pull_head(&repo_of(&issue)?, issue.number as u64)
+                .pull_head(&repo_of(&thread.repo)?, issue.number as u64)
                 .await?;
             Thread::filter_by_id(thread_id)
                 .update()
@@ -525,9 +541,9 @@ impl Agents {
         let mut comments = Comment::filter_by_issue_id(issue.id.clone())
             .exec(&mut db)
             .await?;
-        let pull = match thread.pull.filter(|pull| *pull != issue.number) {
+        let pull = match thread.pull_id().filter(|pull| *pull != issue.id) {
             Some(pull) => {
-                let pull = Issue::get_by_id(&mut db, &format!("{}#{pull}", issue.repo)).await?;
+                let pull = Issue::get_by_id(&mut db, &pull).await?;
                 comments.extend(
                     Comment::filter_by_issue_id(pull.id.clone())
                         .exec(&mut db)
@@ -538,13 +554,13 @@ impl Agents {
             None => None,
         };
         comments.sort_by_key(|comment| comment.created_at);
-        self.settle_writers(&repo_of(&issue)?, &mut issue, &mut comments)
+        self.settle_writers(&thread, &mut issue, &mut comments)
             .await?;
         let context = Work {
             thread: &thread,
             issue: &issue,
             comments: &comments,
-            repo: repo_of(&issue)?,
+            repo: repo_of(&thread.repo)?,
             path: None,
         };
 
@@ -606,15 +622,17 @@ impl Agents {
 
     async fn settle_writers(
         &self,
-        repo: &codehost::Repo,
+        thread: &Thread,
         issue: &mut Issue,
         comments: &mut [Comment],
     ) -> anyhow::Result<()> {
         let bot = self.bot_login();
         let mut db = self.db.clone();
         if issue.writer.is_none() {
-            let writer =
-                issue.author == bot || self.code_host.can_write(repo, &issue.author).await?;
+            let writer = issue.author == bot
+                || self
+                    .can_steer(issue.kind, &repo_of(&issue.repo)?, &issue.author)
+                    .await?;
             Issue::filter_by_id(issue.id.clone())
                 .update()
                 .writer(Some(writer))
@@ -626,8 +644,15 @@ impl Agents {
             .iter_mut()
             .filter(|comment| comment.writer.is_none())
         {
-            let writer =
-                comment.author == bot || self.code_host.can_write(repo, &comment.author).await?;
+            let (kind, repo) = if comment.issue_id == issue.id {
+                (issue.kind, &issue.repo)
+            } else {
+                (IssueKind::PullRequest, &thread.repo)
+            };
+            let writer = comment.author == bot
+                || self
+                    .can_steer(kind, &repo_of(repo)?, &comment.author)
+                    .await?;
             Comment::filter_by_id(comment.id.clone())
                 .update()
                 .writer(Some(writer))
@@ -918,8 +943,8 @@ fn redact(text: &str) -> String {
     out
 }
 
-pub fn repo_of(issue: &Issue) -> anyhow::Result<Repo> {
-    let (owner, name) = issue.repo.split_once('/').context("bad repo name")?;
+pub fn repo_of(full_name: &str) -> anyhow::Result<Repo> {
+    let (owner, name) = full_name.split_once('/').context("bad repo name")?;
     Ok(Repo {
         owner: owner.to_owned(),
         name: name.to_owned(),

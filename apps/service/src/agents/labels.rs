@@ -1,10 +1,9 @@
 use std::collections::HashMap;
 
-use codehost::Repo;
-use database::{Issue, Labels, Thread, ThreadState};
+use database::{Issue, IssueKind, Labels, Thread, ThreadState};
 use jiff::Timestamp;
 
-use super::{Agents, INTERVIEWER, MERGE};
+use super::{Agents, INTERVIEWER, MERGE, repo_of};
 
 pub fn state_label(thread: &Thread, now: Timestamp) -> Option<&'static str> {
     Some(match thread.state {
@@ -31,18 +30,6 @@ fn color(label: &str) -> &'static str {
     }
 }
 
-pub(super) fn place(id: &str) -> Option<(Repo, u64)> {
-    let (repo, number) = id.rsplit_once('#')?;
-    let (owner, name) = repo.split_once('/')?;
-    Some((
-        Repo {
-            owner: owner.to_owned(),
-            name: name.to_owned(),
-        },
-        number.parse().ok()?,
-    ))
-}
-
 impl Agents {
     pub fn label_prefix(&self) -> String {
         format!("{}: ", self.bot.trim_end_matches("-bot"))
@@ -56,9 +43,9 @@ impl Agents {
         let mut owner: HashMap<String, i64> = HashMap::new();
         for thread in Thread::all().exec(&mut db).await? {
             let label = state_label(&thread, now);
-            if let (Some(pull), Some((repo, _))) = (thread.pull, thread.issue_id.rsplit_once('#')) {
-                wanted.insert(format!("{repo}#{pull}"), label);
-                owner.insert(format!("{repo}#{pull}"), thread.id);
+            if let Some(pull) = thread.pull_id() {
+                wanted.insert(pull.clone(), label);
+                owner.insert(pull, thread.id);
             }
             owner.insert(thread.issue_id.clone(), thread.id);
             wanted.insert(thread.issue_id, label);
@@ -95,13 +82,22 @@ impl Agents {
             if remove.is_empty() && add.is_none() {
                 continue;
             }
-            let Some((repo, number)) = place(&id) else {
+            let Some(issue) = Issue::filter_by_id(id.clone())
+                .first()
+                .exec(&mut db)
+                .await?
+            else {
                 continue;
             };
+            let (repo, number) = (repo_of(&issue.repo)?, issue.number as u64);
             let add = add
                 .zip(label)
                 .map(|(name, label)| (name.as_str(), color(label)));
-            if let Err(error) = self.code_host.relabel(&repo, number, &remove, add).await {
+            let relabelled = match issue.kind {
+                IssueKind::Issue => self.tracker.relabel(&repo, number, &remove, add).await,
+                IssueKind::PullRequest => self.code_host.relabel(&repo, number, &remove, add).await,
+            };
+            if let Err(error) = relabelled {
                 eprintln!("could not relabel {id}: {error:#}");
                 continue;
             }

@@ -49,7 +49,7 @@ async fn github(cx: &Cx, body: Bytes) -> Result<&'static str> {
             let bot = agents.bot_login();
             target = change
                 .as_ref()
-                .map(|change| (change.issue().repo.clone(), change.target()));
+                .map(|change| (change.issue().clone(), change.target()));
             let source = Source::Delivery {
                 id: delivery,
                 event,
@@ -59,8 +59,8 @@ async fn github(cx: &Cx, body: Bytes) -> Result<&'static str> {
     };
     match receipt {
         Receipt::Stored { read } => {
-            if read && let Some((repo, target)) = &target {
-                inbox::acknowledge(agents, repo, target).await;
+            if read && let Some((issue, target)) = &target {
+                inbox::acknowledge(agents, issue, target).await;
             }
             if github_webhook::changes_repos(event) {
                 agents.pool.relist.store(true, Ordering::Relaxed);

@@ -70,12 +70,7 @@ fn number(id: &str) -> &str {
 
 pub async fn items(db: &Db, thread: &Thread, bot: &str) -> anyhow::Result<Vec<Item>> {
     let mut db = db.clone();
-    let pull = thread.pull.and_then(|pull| {
-        thread
-            .issue_id
-            .rsplit_once('#')
-            .map(|(repo, _)| format!("{repo}#{pull}"))
-    });
+    let pull = thread.pull_id();
     let statuses: Vec<String> = Status::all()
         .exec(&mut db)
         .await?
@@ -220,9 +215,7 @@ impl Now {
         Now {
             status: status_of(thread, Timestamp::now()),
             stage: thread.stage.clone(),
-            borrowed_pull: thread
-                .pull
-                .is_some_and(|pull| pull.to_string() == number(&thread.issue_id)),
+            borrowed_pull: thread.pull_id().as_ref() == Some(&thread.issue_id),
             parts: plan_of(thread).len(),
             part: thread.part as usize + 1,
         }

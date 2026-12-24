@@ -9,6 +9,8 @@ pub struct Thread {
     #[unique]
     pub issue_id: String,
 
+    pub repo: String,
+
     pub state: ThreadState,
 
     pub stage: String,
@@ -48,6 +50,12 @@ pub struct Thread {
     pub created_at: Timestamp,
 
     pub updated_at: Timestamp,
+}
+
+impl Thread {
+    pub fn pull_id(&self) -> Option<String> {
+        self.pull.map(|pull| format!("{}#{pull}", self.repo))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, toasty::Embed)]

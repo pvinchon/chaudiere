@@ -333,10 +333,6 @@ impl Filter {
     }
 }
 
-pub fn repo_of(id: &str) -> &str {
-    id.rsplit_once('#').map_or(id, |(repo, _)| repo)
-}
-
 pub fn ago(at: Timestamp, now: Timestamp) -> String {
     let seconds = (now - at).get_seconds().max(0);
     match seconds {

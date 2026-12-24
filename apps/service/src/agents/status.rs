@@ -1,12 +1,9 @@
 use std::collections::HashMap;
 
-use database::{Comment, Issue, Status, Thread, ThreadState};
+use database::{Comment, Issue, IssueKind, Status, Thread, ThreadState};
 use jiff::Timestamp;
 
-use super::{
-    Agents,
-    labels::{place, state_label},
-};
+use super::{Agents, labels::state_label, repo_of};
 
 fn waiting_on(label: &str, page: &str) -> Option<String> {
     Some(match label {
@@ -42,8 +39,8 @@ fn body(prefix: &str, dashboard: &str, thread: &Thread, now: Timestamp) -> Strin
     {
         body.push_str(&format!("\n- Why: {}", error.lines().next().unwrap_or("")));
     }
-    if let (Some(pull), Some(number)) = (thread.pull, thread.issue_id.rsplit_once('#'))
-        && number.1 != pull.to_string()
+    if let Some(pull) = thread.pull
+        && thread.pull_id().as_ref() != Some(&thread.issue_id)
     {
         body.push_str(&format!("\n- Pull request: #{pull}"));
     }
@@ -71,9 +68,9 @@ impl Agents {
                 _ => thread.updated_at,
             };
             let status = (body(&prefix, &self.dashboard_url, &thread, now), heartbeat);
-            if let (Some(pull), Some((repo, _))) = (thread.pull, thread.issue_id.rsplit_once('#')) {
-                wanted.insert(format!("{repo}#{pull}"), status.clone());
-                owner.insert(format!("{repo}#{pull}"), thread.id);
+            if let Some(pull) = thread.pull_id() {
+                wanted.insert(pull.clone(), status.clone());
+                owner.insert(pull, thread.id);
             }
             owner.insert(thread.issue_id.clone(), thread.id);
             wanted.insert(thread.issue_id, status);
@@ -105,7 +102,11 @@ impl Agents {
             if previous.is_some_and(|status| status.body == body) {
                 continue;
             }
-            let Some((repo, number)) = place(&id) else {
+            let Some(issue) = Issue::filter_by_id(id.clone())
+                .first()
+                .exec(&mut db)
+                .await?
+            else {
                 continue;
             };
             let shown = format!(
@@ -114,30 +115,22 @@ impl Agents {
             );
             let comment_id = match previous {
                 Some(status) => {
-                    if let Err(error) = self
-                        .code_host
-                        .edit_comment(&repo, &status.comment_id, &shown)
-                        .await
-                    {
+                    let repo = repo_of(&issue.repo)?;
+                    let comment = &status.comment_id;
+                    let edited = match issue.kind {
+                        IssueKind::Issue => self.tracker.edit_comment(&repo, comment, &shown).await,
+                        IssueKind::PullRequest => {
+                            self.code_host.edit_comment(&repo, comment, &shown).await
+                        }
+                    };
+                    if let Err(error) = edited {
                         eprintln!("could not edit the status of {id}: {error:#}");
                         continue;
                     }
                     status.comment_id.clone()
                 }
-                None => match self.code_host.comment(&repo, number, &shown).await {
-                    Ok(posted) => {
-                        Comment::upsert_by_id(posted.id.clone())
-                            .issue_id(id.clone())
-                            .author(self.bot_login())
-                            .body(shown.clone())
-                            .url(posted.url)
-                            .writer(Some(true))
-                            .created_at(now)
-                            .stored_at(now)
-                            .exec(&mut db)
-                            .await?;
-                        posted.id
-                    }
+                None => match self.reply(&issue, &shown).await {
+                    Ok(id) => id,
                     Err(error) => {
                         eprintln!("could not post the status of {id}: {error:#}");
                         continue;
