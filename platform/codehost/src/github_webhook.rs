@@ -270,6 +270,7 @@ pub fn parse(event: &str, body: &[u8]) -> anyhow::Result<Option<Change>> {
             Some(Change::Issue {
                 issue: snapshot(repository, issue, kind),
                 opened,
+                closed: action == "closed",
             })
         }
         ("pull_request", _, Some(pull), _) => {
@@ -277,6 +278,7 @@ pub fn parse(event: &str, body: &[u8]) -> anyhow::Result<Option<Change>> {
             Some(Change::Issue {
                 issue: snapshot(repository, pull, IssueKind::PullRequest),
                 opened,
+                closed: action == "closed",
             })
         }
         ("issue_comment", Some(issue), _, Some(body)) => {
@@ -440,11 +442,16 @@ mod tests {
             r#"{{"action": "opened", "issue": {}, {REPOSITORY}}}"#,
             issue("")
         );
-        let Some(Change::Issue { issue, opened }) = parse("issues", body.as_bytes()).unwrap()
+        let Some(Change::Issue {
+            issue,
+            opened,
+            closed,
+        }) = parse("issues", body.as_bytes()).unwrap()
         else {
             panic!("expected an issue");
         };
         assert_eq!(opened.unwrap().author, "ann");
+        assert!(!closed);
         assert_eq!(issue.id(), "acme/app#7");
         assert_eq!(issue.kind, IssueKind::Issue);
         assert!(issue.open);

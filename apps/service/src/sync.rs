@@ -169,7 +169,8 @@ impl Agents {
                     body: issue.body.clone(),
                     can_write: issue.author_can_write,
                 });
-                let merged = if merged && known.is_some_and(|known| known.open) {
+                let closed = !issue.open && known.is_some_and(|known| known.open);
+                let merged = if merged && closed {
                     Some(Merged {
                         repo: repo.clone(),
                         number,
@@ -178,7 +179,14 @@ impl Agents {
                 } else {
                     None
                 };
-                (Change::Issue { issue, opened }, merged)
+                (
+                    Change::Issue {
+                        issue,
+                        opened,
+                        closed,
+                    },
+                    merged,
+                )
             }
             (Past::Comment { .. }, None) => return Ok(()),
             (Past::Comment { comment, .. }, Some(issue)) => {
