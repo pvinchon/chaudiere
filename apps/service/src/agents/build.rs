@@ -89,17 +89,8 @@ impl Agents {
         Ok(env.get("PATH").cloned().unwrap_or(path))
     }
 
-    async fn checkout(&self, context: &Work<'_>) -> anyhow::Result<Checkout> {
+    async fn fetch(&self, context: &Work<'_>) -> anyhow::Result<(PathBuf, String)> {
         let work = self.place(context.issue).join("work");
-        let base = self.code_host.default_branch(&context.repo).await?;
-        let branch = context
-            .thread
-            .branch
-            .clone()
-            .unwrap_or_else(|| match context.thread.part {
-                0 => format!("chaudiere/{}", context.issue.number),
-                part => format!("chaudiere/{}-{}", context.issue.number, part + 1),
-            });
         let token = self.code_host.repo_token(&context.repo).await?;
         let url = self.code_host.clone_url(&context.repo, Some(&token)).await;
         let plain = self.code_host.clone_url(&context.repo, None).await;
@@ -116,6 +107,35 @@ impl Agents {
             &["fetch", "-q", &url, "+refs/heads/*:refs/remotes/origin/*"],
         )
         .await?;
+        Ok((work, url))
+    }
+
+    pub(super) async fn show_code(&self, context: &Work<'_>) -> anyhow::Result<()> {
+        let (work, _) = self.fetch(context).await?;
+        let base = self.code_host.default_branch(&context.repo).await?;
+        for branch in context.thread.branch.iter().chain([&base]) {
+            let remote = format!("refs/remotes/origin/{branch}");
+            if self.verify(&work, &remote).await {
+                self.git(&work, &["checkout", "-q", "--force", "--detach", &remote])
+                    .await?;
+                self.git(&work, &["clean", "-q", "-fd"]).await?;
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    async fn checkout(&self, context: &Work<'_>) -> anyhow::Result<Checkout> {
+        let (work, url) = self.fetch(context).await?;
+        let base = self.code_host.default_branch(&context.repo).await?;
+        let branch = context
+            .thread
+            .branch
+            .clone()
+            .unwrap_or_else(|| match context.thread.part {
+                0 => format!("chaudiere/{}", context.issue.number),
+                part => format!("chaudiere/{}-{}", context.issue.number, part + 1),
+            });
         self.git(&work, &["config", "user.name", &self.bot_login()])
             .await?;
         self.git(

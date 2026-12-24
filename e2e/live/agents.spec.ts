@@ -1,7 +1,8 @@
 import { expect, test } from "./fixtures.ts";
+import { putFiles } from "./app.ts";
 import { addLabel, botReplies, createRepo, deleteRepo, labels, openIssue, reactions, statuses } from "./github.ts";
 import { repoName } from "./run.ts";
-import { backlog } from "./seed.ts";
+import { app, backlog } from "./seed.ts";
 import { liveService } from "./tunnel.ts";
 
 const org = process.env.TEST_ORG;
@@ -38,6 +39,30 @@ test("mentioning the bot on GitHub gets the interviewer's reply from Claude, on 
     await page.goto(`${service.url}/issues?status=all`);
     const thread = page.locator(`[data-issue="${org}/${repo}#${issue.number}"]`).locator("[data-thread]");
     expect(await thread.getAttribute("data-state"), `${await thread.getAttribute("title")}`).not.toBe("crashed");
+    await page.goto(`https://github.com/${org}/${repo}/issues/${issue.number}`);
+  } finally {
+    await stop();
+    await deleteRepo(repo);
+  }
+});
+
+test("Claude finds in the repo what the issue leaves out, instead of asking for it", async ({ page }) => {
+  test.setTimeout(8 * 60_000);
+  const repo = repoName("reads");
+  await createRepo(repo);
+  await putFiles(repo, { ...app, "docs/brand.md": "# Brand\n\nOur slogan is `Warm sap, slow fire`.\n" });
+  const { stop } = await liveService({
+    AGENT_COMMAND: "claude",
+    ANTHROPIC_UPSTREAM: "https://api.anthropic.com",
+    CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN ?? "",
+  });
+  try {
+    const issue = await openIssue(repo, "Add a slogan script", `@${bot} Add \`slogan.sh\` at the repo root, printing our slogan, with a shell test under \`tests/\`.`);
+    await expect
+      .poll(async () => (await botReplies(repo, issue.number)).length, { timeout: 5 * 60_000, intervals: [5_000] })
+      .toBeGreaterThanOrEqual(1);
+    const [reply] = await botReplies(repo, issue.number);
+    expect(reply.body).toContain("Warm sap, slow fire");
     await page.goto(`https://github.com/${org}/${repo}/issues/${issue.number}`);
   } finally {
     await stop();
