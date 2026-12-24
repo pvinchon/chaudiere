@@ -12,6 +12,19 @@ Run the fastest tier first and move on only when it passes: tests for what chang
 
 A test is never weakened, skipped or deleted to get green.
 
+## Done
+
+Work that changes the repo is done when all of these hold. Do them without being asked, in this order:
+
+1. The diff has had a ponytail review, and what it found is cut.
+2. The branch is rebased on the latest `origin/main`.
+3. All three tiers pass locally on that code.
+4. It is committed and pushed, and a PR is open.
+5. CI is green on the PR's last commit. When it fails, fix it and go through this list again.
+6. The branch still contains the latest `origin/main`. When it moved, go back to 2.
+
+Then report each one. If one does not hold, the work is not done: say which and why. Merging is the engineer's.
+
 ## When stuck
 
 Stop and wait for the engineer. Say what fails, what was tried and what decision is needed.
