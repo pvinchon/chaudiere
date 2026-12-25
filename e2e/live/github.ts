@@ -142,6 +142,11 @@ export async function openPull(repo: string, head: string, title: string, body =
   return (await call("POST", `/repos/${org()}/${repo}/pulls`, { head, base: "main", title, body })).json();
 }
 
+export async function fileOn(repo: string, branch: string, path: string): Promise<string> {
+  const file = await (await call("GET", `/repos/${org()}/${repo}/contents/${path}?ref=${branch}`)).json();
+  return Buffer.from(file.content, "base64").toString();
+}
+
 export async function putOnBranch(repo: string, branch: string, path: string, content: string, message: string) {
   const current = await call("GET", `/repos/${org()}/${repo}/contents/${path}?ref=${branch}`);
   const existing = current.ok ? (await current.json()).sha : undefined;

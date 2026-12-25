@@ -16,6 +16,7 @@ paths:
 - Live tests only touch `$TEST_ORG` repos whose names start with this checkout's prefix, `t-` and six hex characters of a hash of the checkout path. Repos without the prefix are never touched, so builders never clean up each other's work.
 - Live tests and the demo share one seed, `e2e/live/seed.ts`: a small app of shell scripts and a backlog of issues. Specs add the bot mention and any case-specific trap on top. The fake e2e tests keep their payloads inline, because there the data is the test.
 - `make demo` runs the service on the dev database against real GitHub and Claude, with webhooks through the live tunnel. It creates `$TEST_ORG/demo-<prefix without its dash>` from the seed when missing, with the backlog opened unmentioned, so the sweeper never matches it. `make demo-reset` deletes that repo, the demo's data folder and the dev database. It takes the live lock, so it never runs alongside `make live`.
+- What a live test asks of Claude has one sensible answer, unless the test is about asking. Given two that contradict each other, Claude rightly stops to ask, and the test passes only by luck.
 - Test repos are public, so the recordings can show GitHub pages without signing in.
 - Every live test deletes what it created, pass or fail. The `live-setup` project sweeps this checkout's repos older than two hours, left by runs that died.
 - Live tests run one at a time (`--workers=1`), because the sweeper and, later, the App's single webhook URL are shared.
