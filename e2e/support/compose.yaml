@@ -3,6 +3,7 @@ services:
     image: ${IMAGE}-fake
     build:
       context: .
+      dockerfile: !reset null
       dockerfile_inline: |
         FROM ${IMAGE}
         COPY --from=node:26-slim /usr/local/bin/node /usr/local/bin/node

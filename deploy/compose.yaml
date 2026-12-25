@@ -1,22 +1,18 @@
-name: chaudiere-service
+name: chaudiere-deploy
 
 services:
   postgres:
-    image: postgres:18-alpine
+    extends:
+      file: ../platform/database/compose.yaml
+      service: postgres
     restart: unless-stopped
-    environment:
-      POSTGRES_USER: chaudiere
-      POSTGRES_PASSWORD: chaudiere
-    volumes:
-      - postgres:/var/lib/postgresql
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U chaudiere"]
-      interval: 1s
-      retries: 30
+    ports: !reset []
 
   service:
-    image: chaudiere
-    build: ..
+    image: chaudiere-service
+    build:
+      context: ..
+      dockerfile: apps/service/Dockerfile
     init: true
     restart: unless-stopped
     depends_on:
@@ -25,9 +21,9 @@ services:
     ports:
       - "127.0.0.1:${PORT:-3000}:3000"
     volumes:
-      - data:/data
+      - service:/data
     environment:
-      DATABASE_URL: postgresql://chaudiere:chaudiere@postgres:5432/chaudiere
+      DATABASE_URL: postgresql://${DATABASE_USER}:${DATABASE_PASSWORD}@postgres:5432/${DATABASE_NAME}
       CODE_HOST: github
       DASHBOARD_URL: ${DASHBOARD_URL:-http://localhost:${PORT:-3000}}
       TUNNEL:
@@ -52,5 +48,5 @@ services:
     command: tunnel --no-autoupdate --metrics 0.0.0.0:2000 --url http://service:3000
 
 volumes:
-  postgres:
-  data:
+  postgres-data:
+  service:

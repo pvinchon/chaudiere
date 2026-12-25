@@ -10,7 +10,7 @@ PASSED   = $(if $(ARGS),,@echo $(TREE) > "$$(git rev-parse --git-path passed-$@)
 
 export DATABASE_URL := postgresql://$(DATABASE_USER):$(DATABASE_PASSWORD)@localhost:$(DATABASE_PORT)/$(DATABASE)
 
-.PHONY: dev check fmt build image e2e e2e-deps live github-app-up github-app-down demo demo-reset live-tunnel-stop test tree docker-up docker-down docker-destroy postgres-up postgres-down database database-migration
+.PHONY: dev check fmt build docker-build-service e2e e2e-deps live github-app-up github-app-down demo demo-reset live-tunnel-stop test tree docker-up docker-down docker-destroy postgres-up postgres-down database database-migration
 
 dev: postgres-up database
 	cd $(SERVICE) && topcoat dev
@@ -31,11 +31,11 @@ build:
 e2e-deps:
 	cd $(E2E) && npm ci --no-audit --no-fund && npx playwright install $(if $(CI),--with-deps )chromium
 
-image:
-	docker build --quiet --tag $(DATABASE) .
+docker-build-service:
+	docker build --quiet --file $(SERVICE)/Dockerfile --tag $(DATABASE)-service .
 
-e2e: postgres-up build image e2e-deps
-	cd $(E2E) && IMAGE=$(DATABASE) npx playwright test --project=e2e $(ARGS)
+e2e: postgres-up build docker-build-service e2e-deps
+	cd $(E2E) && IMAGE=$(DATABASE)-service npx playwright test --project=e2e $(ARGS)
 	$(PASSED)
 
 live: postgres-up build e2e-deps
