@@ -175,6 +175,12 @@ impl GitHub {
         Ok(Self { app: Arc::new(app) })
     }
 
+    pub async fn point_webhook_at(&self, url: &str) -> anyhow::Result<()> {
+        let config = serde_json::json!({ "url": url });
+        let _: serde_json::Value = self.app.patch("/app/hook/config", Some(&config)).await?;
+        Ok(())
+    }
+
     async fn installations(&self) -> anyhow::Result<Vec<Octocrab>> {
         let page = self.app.apps().installations().per_page(100).send().await?;
         page.items

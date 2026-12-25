@@ -1,3 +1,5 @@
+#![recursion_limit = "256"]
+
 mod admin;
 mod agents;
 mod dashboard;
@@ -6,6 +8,7 @@ mod inbox;
 mod issues;
 mod metrics;
 mod proxy;
+mod public_address;
 mod settings;
 mod sign_in;
 mod sync;
@@ -105,6 +108,8 @@ async fn main() {
     };
     let worker = tokio::spawn(agents.clone().work());
     let syncer = tokio::spawn(agents.clone().keep_synced());
+    let tunnel = std::env::var("TUNNEL").ok().filter(|url| !url.is_empty());
+    let pointer = tokio::spawn(agents.clone().keep_webhook_pointed(tunnel));
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
         .expect("cannot listen for SIGTERM");
     tokio::select! {
@@ -114,8 +119,10 @@ async fn main() {
     }
     worker.abort();
     syncer.abort();
+    pointer.abort();
     let _ = worker.await;
     let _ = syncer.await;
+    let _ = pointer.await;
     agents.shut_down().await;
 }
 

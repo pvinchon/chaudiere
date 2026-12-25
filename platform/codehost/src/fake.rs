@@ -43,6 +43,7 @@ pub struct Fake {
     closed: Arc<Mutex<Vec<String>>>,
     reactions: Arc<Mutex<Vec<String>>>,
     labels: Arc<Mutex<Vec<String>>>,
+    webhook: Arc<Mutex<Option<String>>>,
 }
 
 const FIRST_PULL: u64 = 1000;
@@ -82,7 +83,16 @@ impl Fake {
             closed: Default::default(),
             reactions: Default::default(),
             labels: Default::default(),
+            webhook: Default::default(),
         }
+    }
+
+    pub fn point_webhook_at(&self, url: &str) {
+        *self.webhook.lock().unwrap() = Some(url.to_owned());
+    }
+
+    pub fn webhook(&self) -> Option<String> {
+        self.webhook.lock().unwrap().clone()
     }
 
     fn with_file<F: Default + Serialize + DeserializeOwned, T>(

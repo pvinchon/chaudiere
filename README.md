@@ -21,7 +21,34 @@ Each issue and pull request carries one state label (`chaudiere: working`, `need
 
 ## Running it
 
-You need [mise](https://mise.jdx.dev) and Docker. mise installs the rest (Rust, Node, cloudflared) from `mise.toml`.
+You need [mise](https://mise.jdx.dev) and Docker, and one command:
+
+```sh
+make docker-up
+```
+
+It asks for a Claude key and for the GitHub org or user that owns your repos, then opens GitHub: click "Create GitHub App", then install it on the repos it should work on. It builds and starts the service, and prints the dashboard's address and the bot's name to mention. The first build takes a few minutes. Run it again to update, or to carry on where it stopped.
+
+`make docker-down` stops it and keeps the data. `make docker-destroy` deletes the bot and all the data. `docker compose -p chaudiere-service logs -f` shows the logs.
+
+Everything else has a default. To choose, add any of these to `make docker-up`, as in `make docker-up ORG=acme`:
+
+| Setting | Default |
+|---|---|
+| `ORG` | asked once |
+| `NAME` | `chaudiere-<org>`; used when the bot is created, and editable on GitHub's page |
+| `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` | taken from your environment, or asked once |
+| `DASHBOARD_URL` | `http://localhost:3000`, or the next free port |
+
+The answers and the bot's keys are kept in `deploy.local.toml`, which git ignores.
+
+GitHub reaches your machine through a free Cloudflare tunnel, which needs no account and is not meant for production. On a server, set `DASHBOARD_URL` to its public https address and have your reverse proxy forward to port 3000 on `127.0.0.1` (or the `PORT` in `deploy.local.toml`). There is then no tunnel, and webhooks arrive at that address.
+
+Two limits for now. Code in a repo runs in the same container as the service and could read its keys, so install the bot only on repos whose writers you trust. And that container has no Docker inside it, so tests that need Docker run only in the repo's CI.
+
+## Developing it
+
+mise installs the tools (Rust, Node, cloudflared) from `mise.toml`.
 
 ```sh
 mise install
@@ -48,14 +75,14 @@ CI runs the first two on every push.
 
 ## Real GitHub
 
-`make live` and `make demo` need a GitHub App and its secrets.
+`make live` and `make demo` need a GitHub App and its secrets. It is not the bot `make docker-up` creates: an App has one webhook address, so tests and a deployment each need their own.
 
 1. Run `mise exec -- make github-app-up NAME=<your-bot> ORG=<your-org>`. It opens each GitHub page in turn: click "Create GitHub App", then install it on all repositories, then drag `brand/bot.png` onto its settings page as its logo, with `#0066ff` as the badge background color. It saves the App's keys and a session secret to `mise.local.toml`, which git ignores. Interrupted, it carries on where it stopped when run again. Without `NAME` and `ORG` it uses `chaudiere-bot` and the test org.
 2. Add the other secrets that `mise.live.toml` lists to `mise.local.toml`, under `[env]`.
 
 `mise exec -- make github-app-down` opens the App's delete page, waits until GitHub says the App is gone, then removes its settings from `mise.local.toml`. An App made before sign-in existed is replaced by running `make github-app-down`, then `make github-app-up`.
 
-To serve the dashboard somewhere else, set `DASHBOARD_URL` to its address and register `<DASHBOARD_URL>/sign-in/github/callback` as a callback URL; `make github-app-up` does that for a new App when `DASHBOARD_URL` is set. Webhooks arrive on the same address, at `/webhooks/github`.
+To serve the dashboard somewhere else, set `DASHBOARD_URL` to its address and register `<DASHBOARD_URL>/sign-in/github/callback` as a callback URL; `make github-app-up` does that for a new App when `DASHBOARD_URL` is set. When the address is https, the service points the App's webhook at it, at `/webhooks/github`.
 
 `make demo` runs the service on the development database against real GitHub and Claude, with a lasting demo repo seeded from `e2e/live/seed.ts`, so you can use the bot on GitHub as a person would. `make demo-reset` deletes the demo repo and its data.
 
@@ -65,6 +92,7 @@ To serve the dashboard somewhere else, set `DASHBOARD_URL` to its address and re
 - `platform/codehost`: GitHub and the fake code host, behind one enum.
 - `platform/database`: the Postgres models and migrations.
 - `platform/checks`: the repository checks run by `make check`.
+- `Dockerfile` and `deploy/`: the service's image, its Compose file, and the scripts behind `make docker-up` and `make github-app-up`.
 - `prompts/`: one prompt per agent, with its model in the frontmatter.
 - `e2e/`: the Playwright tests: `tests/` against the fakes, `live/` against real GitHub and Claude.
 - `.claude/rules/`: what is built and why, one short file per area.
