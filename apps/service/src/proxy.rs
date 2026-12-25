@@ -46,22 +46,23 @@ pub const PREFIX: &str = "/proxy/anthropic";
 
 const FORWARDED: [&str; 3] = ["content-type", "anthropic-version", "x-fake-agent-token"];
 
-#[route(POST "/proxy/anthropic/{*rest}", with(Public))]
-async fn forward(cx: &Cx, body: Bytes) -> Result<Response> {
+pub async fn calling_thread(cx: &Cx) -> Result<Thread> {
     let token = headers(cx)
         .get("x-api-key")
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default()
         .to_owned();
-    let running = !token.is_empty()
-        && Thread::filter_by_token(token.clone())
-            .exec(&mut crate::db(cx))
-            .await?
-            .iter()
-            .any(|thread| thread.state == ThreadState::Running);
-    if !running {
-        return Err(unauthorized().into());
-    }
+    let running = Thread::filter_by_token(token)
+        .exec(&mut crate::db(cx))
+        .await?
+        .into_iter()
+        .find(|thread| thread.state == ThreadState::Running && !thread.token.is_empty());
+    Ok(running.ok_or_else(unauthorized)?)
+}
+
+#[route(POST "/proxy/anthropic/{*rest}", with(Public))]
+async fn forward(cx: &Cx, body: Bytes) -> Result<Response> {
+    let token = calling_thread(cx).await?.token;
     context::<crate::agents::Agents>(cx).heartbeat(&token).await;
     let upstream = context::<Upstream>(cx);
     let path = uri(cx)

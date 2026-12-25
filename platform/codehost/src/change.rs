@@ -17,6 +17,7 @@ pub struct IssueSnapshot {
     pub title: String,
     pub body: String,
     pub open: bool,
+    pub merged: bool,
     pub author: String,
     pub author_can_write: bool,
     pub url: String,
@@ -44,7 +45,6 @@ pub struct CommentSnapshot {
 pub enum Past {
     Issue {
         issue: IssueSnapshot,
-        merged: bool,
     },
     Comment {
         number: u64,

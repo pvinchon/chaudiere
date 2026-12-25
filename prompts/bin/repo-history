@@ -1,0 +1,32 @@
+#!/bin/sh
+usage() {
+  echo 'usage: repo-history search [words] [--state open|merged|closed]' >&2
+  echo '       repo-history read <number> [--page <page>]' >&2
+  exit 2
+}
+
+[ $# -gt 0 ] || usage
+command=$1
+shift
+words=
+state=
+page=
+while [ $# -gt 0 ]; do
+  case $1 in
+    --state) [ $# -gt 1 ] || usage; state=$2; shift ;;
+    --page) [ $# -gt 1 ] || usage; page=$2; shift ;;
+    *) words="$words${words:+ }$1" ;;
+  esac
+  shift
+done
+
+call() {
+  curl -sS --fail-with-body --get -H "x-api-key: $ANTHROPIC_API_KEY" "$@"
+}
+
+service=${ANTHROPIC_BASE_URL%/proxy/anthropic}/repo-history
+case $command in
+  search) call --data-urlencode "words=$words" --data-urlencode "state=$state" "$service/search" ;;
+  read) [ -n "$words" ] || usage; call --data-urlencode "number=$words" --data-urlencode "page=$page" "$service/read" ;;
+  *) usage ;;
+esac

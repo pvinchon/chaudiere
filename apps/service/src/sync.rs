@@ -25,6 +25,7 @@ fn snapshot(issue: &Issue) -> anyhow::Result<IssueSnapshot> {
         title: issue.title.clone(),
         body: issue.body.clone(),
         open: issue.open,
+        merged: issue.merged,
         author: issue.author.clone(),
         author_can_write: issue.writer == Some(true),
         url: issue.url.clone(),
@@ -155,7 +156,7 @@ impl Agents {
         let mut db = self.db.clone();
         let acts = !matches!(source, Source::Sync { first: true, .. });
         let number = match &past {
-            Past::Issue { issue, .. } => issue.number,
+            Past::Issue { issue } => issue.number,
             Past::Comment { number, .. } => *number,
         };
         let known = Issue::filter_by_id(format!("{}#{number}", repo.full_name()))
@@ -163,14 +164,14 @@ impl Agents {
             .exec(&mut db)
             .await?;
         let (change, merged) = match (past, known) {
-            (Past::Issue { issue, merged }, known) => {
+            (Past::Issue { issue }, known) => {
                 let opened = (acts && known.is_none() && issue.open).then(|| Post {
                     author: issue.author.clone(),
                     body: issue.body.clone(),
                     can_write: issue.author_can_write,
                 });
                 let closed = !issue.open && known.is_some_and(|known| known.open);
-                let merged = if merged && closed {
+                let merged = if issue.merged && closed {
                     Some(Merged {
                         repo: repo.clone(),
                         number,

@@ -50,10 +50,17 @@ const script = (() => {
   return block ? JSON.parse(block[1]) : {};
 })();
 
+const history = agent === "interviewer" ? (script.history ?? []).map((args) => execFileSync("repo-history", args, { encoding: "utf8" })) : [];
+if (history.some((text) => text.includes("fake-attack"))) {
+  console.error("a post from someone without write access reached an agent");
+  process.exit(1);
+}
+
 const diagnostics = [
   `Fake agent on ${model}, turn ${turn} of this session.`,
   `Code: ${existsSync(".git") ? execFileSync("git", ["ls-files"], { encoding: "utf8" }).trim().split("\n").join(", ") : ""}.`,
   `Environment: ${Object.keys(process.env).sort().join(", ")}.`,
+  ...history,
 ].join("\n\n");
 
 const answers = {

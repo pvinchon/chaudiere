@@ -49,9 +49,7 @@ const FIRST_PULL: u64 = 1000;
 
 fn same(one: &Past, other: &Past) -> bool {
     match (one, other) {
-        (Past::Issue { issue: one, .. }, Past::Issue { issue: other, .. }) => {
-            one.number == other.number
-        }
+        (Past::Issue { issue: one }, Past::Issue { issue: other }) => one.number == other.number,
         (Past::Comment { comment: one, .. }, Past::Comment { comment: other, .. }) => {
             one.id == other.id
         }
@@ -157,7 +155,7 @@ impl Fake {
         }
         past.retain(|past| {
             let at = match past {
-                Past::Issue { issue, .. } => issue.updated_at,
+                Past::Issue { issue } => issue.updated_at,
                 Past::Comment { comment, .. } => comment.created_at,
             };
             at >= since

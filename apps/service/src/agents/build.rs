@@ -651,6 +651,7 @@ impl Agents {
                     .title(title)
                     .body(format!("Part of #{}.", context.issue.number))
                     .open(true)
+                    .merged(false)
                     .author(self.bot_login())
                     .url(opened.url.clone())
                     .writer(Some(true))
