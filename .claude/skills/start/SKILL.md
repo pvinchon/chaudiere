@@ -1,6 +1,6 @@
 ---
 name: start
-description: Run Chaudiere locally, run its test tiers, and get past a port or database that is already taken. Use when asked to start, run or open the dashboard, to run the e2e or live tests, or when `make dev` or `make docker-up` fails because a port is in use.
+description: Run Chaudiere locally, run its test tiers, and get past a port or database that is already taken. Use when asked to start, run or open the dashboard, to run the service in Docker, to run the e2e or live tests, or when `make dev`, `make postgres-up` or `make docker-up` fails because a port or Docker network is taken.
 ---
 
 # Starting Chaudiere
@@ -27,6 +27,16 @@ If 5600 is taken by something else, set another port in `mise.local.toml`:
 [env]
 DATABASE_PORT = "5601"
 ```
+
+## In Docker, as people deploy it
+
+```sh
+make docker-up
+```
+
+This builds the image and runs it on real GitHub and Claude, with its own Postgres and a Cloudflare tunnel, as the Compose project `chaudiere-service`, apart from `make dev`. Its bot is not the test one: its keys are in the main checkout's `deploy.local.toml`. The first run needs a person, to say who owns the repos and to confirm two GitHub pages. `make docker-down` stops it and keeps the data. `make docker-destroy` deletes the bot and the data, so run it only when asked to.
+
+If Docker says "all predefined address pools have been fully subnetted", other projects hold every network. `docker network ls` lists them; ask before removing any.
 
 ## Tests
 
@@ -55,5 +65,5 @@ It needs the same keys as `make live`. It creates a demo repo in the test org wi
 ## Stop it
 
 ```sh
-mise exec -- make docker-down
+mise exec -- make postgres-down
 ```
