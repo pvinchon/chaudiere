@@ -1,6 +1,6 @@
 import { expect, test } from "./fixtures.ts";
 import { putFiles } from "./app.ts";
-import { branchWithFile, commentOn, createRepo, deleteRepo, openPull, pullBody, pullCommits, putOnBranch } from "./github.ts";
+import { branchWithFile, commentOn, createRepo, deleteRepo, fileOn, openPull, pullBody, pullCommits, putOnBranch } from "./github.ts";
 import { repoName } from "./run.ts";
 import { app } from "./seed.ts";
 import { settled } from "./threads.ts";
@@ -40,12 +40,16 @@ test("asked on a human's PR, Claude's commits go on top of theirs, and main is m
     expect(listed.at(-1)?.commit.message).toBe(`Implement #${pull.number}`);
     await page.goto(`${pull.html_url}/commits`);
 
-    await putOnBranch(repo, "main", "greet.sh", '#!/bin/sh\necho "Hello from main"\n', "Someone else's greeting");
+    await putOnBranch(repo, "main", "greet.sh", '#!/bin/sh\nset -e\necho "Hi"\n', "The same greeting, stopping on errors");
     await expect(async () => {
       const after = await pullCommits(repo, pull.number);
       expect(after.at(-1)?.commit.message).toMatch(/^Merge /);
       expect(after[0].sha).toBe(theirs);
     }).toPass({ timeout: 20 * 60_000, intervals: [15_000] });
+    const merged = await fileOn(repo, "their-greeting", "greet.sh");
+    expect(merged).toContain("set -e");
+    expect(merged).toContain("$");
+    expect(merged).not.toContain("<<<<<<<");
     await page.goto(`${pull.html_url}/commits`);
   } finally {
     await stop();
