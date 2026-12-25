@@ -29,7 +29,7 @@ make docker-up
 
 It asks for a Claude key and for the GitHub org or user that owns your repos, then opens GitHub: click "Create GitHub App", then install it on the repos it should work on. It builds and starts the service, and prints the dashboard's address and the bot's name to mention. The first build takes a few minutes. Run it again to update, or to carry on where it stopped.
 
-`make docker-down` stops it and keeps the data. `make docker-destroy` deletes the bot and all the data. `docker compose -p chaudiere-service logs -f` shows the logs.
+`make docker-down` stops it and keeps the data. `make docker-destroy` deletes the bot and all the data. `docker compose -p chaudiere-deploy logs -f` shows the logs.
 
 Everything else has a default. To choose, add any of these to `make docker-up`, as in `make docker-up ORG=acme`:
 
@@ -92,7 +92,7 @@ To serve the dashboard somewhere else, set `DASHBOARD_URL` to its address and re
 - `platform/codehost`: GitHub and the fake code host, behind one enum.
 - `platform/database`: the Postgres models and migrations.
 - `platform/checks`: the repository checks run by `make check`.
-- `Dockerfile` and `deploy/`: the service's image, its Compose file, and the scripts behind `make docker-up` and `make github-app-up`.
+- `deploy/`: the whole installation: the Compose file that runs every app's image, and the scripts behind `make docker-up` and `make github-app-up`. Each app's `Dockerfile` is in its own folder.
 - `prompts/`: one prompt per agent, with its model in the frontmatter.
 - `e2e/`: the Playwright tests: `tests/` against the fakes, `live/` against real GitHub and Claude.
 - `.claude/rules/`: what is built and why, one short file per area.
