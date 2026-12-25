@@ -3,7 +3,7 @@ import { expect, test } from "../support/fixtures.ts";
 import { commits, healthyRepo, seedRepo } from "../support/fake-host.ts";
 import { deliver, issueOpened } from "../support/github-payloads.ts";
 import { type Service, startService, WEBHOOK_SECRET } from "../support/service.ts";
-import { botComments, script, send, thread, issues, waitForState } from "../support/threads.ts";
+import { botComments, eventually, issue, issues, script, send, thread, waitForState } from "../support/threads.ts";
 
 async function workers(page: Page, service: Service) {
   await page.goto(`${service.url}/workers`);
@@ -110,3 +110,31 @@ test("an instance shut down cleanly hands its thread over straight away", async 
     await first.stop();
   }
 });
+
+for (const [ending, extra] of [
+  ["crashes", { crash: { tester: [1] } }],
+  ["finishes", {}],
+] as const) {
+  test(`a thread paused from another instance stays paused when its agent ${ending} before its own instance notices`, async ({ page }) => {
+    const first = await startService({ env: { POLL_MS: "60000" } });
+    const second = await startService({ join: first });
+    try {
+      await seedRepo(first, healthyRepo);
+      const slow = script({ slow: { tester: { port: first.port, ms: 6_000 } }, ...extra });
+      await send(first, issueOpened(1, "Feature", `@chaudiere-bot add it${slow}`));
+      await waitForState(page, second, 1, "running", "tester");
+      await thread(page, 1).getByRole("button", { name: "pause" }).click();
+      await waitForState(page, second, 1, "paused", "tester");
+
+      const run = issue(page, 1).locator('[data-step="tester"]');
+      await eventually(page, second, () => expect(run).not.toHaveAttribute("title", "running", { timeout: 500 }));
+      await page.waitForTimeout(2_000);
+      await waitForState(page, second, 1, "paused", "tester");
+      await expect(run).toHaveAttribute("title", /the thread was stopped/);
+      await expect(botComments(page, 1).last()).toContainText("Paused.");
+    } finally {
+      await second.stop();
+      await first.stop();
+    }
+  });
+}

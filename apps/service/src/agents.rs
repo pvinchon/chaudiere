@@ -300,6 +300,7 @@ impl Agents {
                 drop(busy);
                 self.crash(
                     thread.id,
+                    thread.lease_owner.as_deref().unwrap_or_default(),
                     anyhow::anyhow!(
                         "the {} step stopped making progress twice in a row",
                         thread.stage
@@ -350,7 +351,7 @@ impl Agents {
                     progressed
                 }
                 Err(error) => {
-                    self.crash(thread, error).await;
+                    self.crash(thread, &self.pool.instance, error).await;
                     false
                 }
             };
@@ -378,7 +379,7 @@ impl Agents {
         }
     }
 
-    async fn crash(&self, thread: i64, error: anyhow::Error) {
+    async fn crash(&self, thread: i64, owner: &str, error: anyhow::Error) {
         let mut db = self.db.clone();
         let tokens = self.cli.out_of_tokens(&format!("{error:#}"));
         let (state, comment) = if tokens {
@@ -403,15 +404,9 @@ impl Agents {
                 ),
             )
         };
-        let _ = Thread::filter_by_id(thread)
-            .update()
-            .state(state)
-            .expired(None)
-            .error(Some(format!("{error:#}")))
-            .updated_at(Timestamp::now())
-            .exec(&mut db)
-            .await;
-        if let Ok(thread) = Thread::get_by_id(&mut db, thread).await
+        let crashed = database::crash(&self.db, thread, owner, state, &format!("{error:#}")).await;
+        if crashed.unwrap_or(false)
+            && let Ok(thread) = Thread::get_by_id(&mut db, thread).await
             && let Ok(issue) = Issue::get_by_id(&mut db, &thread.issue_id).await
         {
             let _ = self.reply(&issue, &comment).await;
@@ -804,6 +799,10 @@ impl Agents {
             }
         }
         let status = child.wait().await?;
+        let thread = Thread::get_by_id(&mut db, context.thread.id).await?;
+        if thread.state != ThreadState::Running || thread.token != context.thread.token {
+            bail!("the thread was stopped while the agent ran");
+        }
         if !status.success() {
             bail!(
                 "the agent exited with {status}: {}",
