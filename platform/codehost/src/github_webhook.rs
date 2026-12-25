@@ -61,6 +61,7 @@ pub(crate) struct Issue {
     html_url: String,
     author_association: Option<String>,
     pull_request: Option<PullRequest>,
+    merged_at: Option<Timestamp>,
     labels: Option<Vec<Label>>,
     updated_at: Option<Timestamp>,
 }
@@ -127,6 +128,10 @@ fn snapshot(repo: Repo, issue: Issue, kind: IssueKind) -> IssueSnapshot {
         title: issue.title,
         body: issue.body.unwrap_or_default(),
         open: issue.state == "open",
+        merged: issue
+            .merged_at
+            .or(issue.pull_request.and_then(|pull| pull.merged_at))
+            .is_some(),
         author_can_write: can_write(issue.author_association.as_deref()),
         author: login(&issue.user),
         updated_at: issue.updated_at,
@@ -150,13 +155,8 @@ fn comment(comment: Comment, prefix: &str) -> CommentSnapshot {
 
 pub(crate) fn past_issue(repo: &Repo, issue: Issue) -> Past {
     let kind = kind_of(&issue);
-    let merged = issue
-        .pull_request
-        .as_ref()
-        .is_some_and(|pull| pull.merged_at.is_some());
     Past::Issue {
         issue: snapshot(repo.clone(), issue, kind),
-        merged,
     }
 }
 
@@ -338,10 +338,10 @@ mod tests {
             ),
         ] {
             let listed = serde_json::from_str(&issue(extra)).unwrap();
-            let Past::Issue { issue, merged } = past_issue(&repo, listed) else {
+            let Past::Issue { issue } = past_issue(&repo, listed) else {
                 panic!("expected an issue");
             };
-            assert_eq!((issue.kind, merged), expected);
+            assert_eq!((issue.kind, issue.merged), expected);
         }
     }
 

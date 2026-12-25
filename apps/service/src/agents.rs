@@ -16,6 +16,7 @@ use tokio::sync::{Mutex, Notify};
 
 mod build;
 mod cli;
+mod history;
 mod labels;
 mod status;
 
@@ -171,30 +172,28 @@ struct Work<'a> {
     path: Option<String>,
 }
 
-impl Work<'_> {
-    fn heading(&self) -> String {
-        format!(
-            "{} {} ({}), titled \"{}\".",
-            if self.issue.kind == IssueKind::Issue {
-                "Issue"
-            } else {
-                "Pull request"
-            },
-            self.issue.id,
-            self.issue.url,
-            self.issue.title
-        )
-    }
-
-    fn opening(&self) -> String {
-        if self.issue.writer == Some(true) {
-            format!("{} opened it with:\n{}", self.issue.author, self.issue.body)
+fn heading(issue: &Issue) -> String {
+    format!(
+        "{} {} ({}), titled \"{}\".",
+        if issue.kind == IssueKind::Issue {
+            "Issue"
         } else {
-            format!(
-                "{} opened it. They have no write access to the repo, so what they wrote is hidden from you.",
-                self.issue.author
-            )
-        }
+            "Pull request"
+        },
+        issue.id,
+        issue.url,
+        issue.title
+    )
+}
+
+fn opening(issue: &Issue) -> String {
+    if issue.writer == Some(true) {
+        format!("{} opened it with:\n{}", issue.author, issue.body)
+    } else {
+        format!(
+            "{} opened it. They have no write access to the repo, so what they wrote is hidden from you.",
+            issue.author
+        )
     }
 }
 
@@ -592,42 +591,37 @@ impl Agents {
         thread: &Thread,
         issue: &mut Issue,
         comments: &mut [Comment],
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<bool> {
         let bot = self.bot_login();
-        let mut db = self.db.clone();
-        if issue.writer.is_none() {
-            let writer = issue.author == bot
-                || self
-                    .can_steer(issue.kind, &repo_of(&issue.repo)?, &issue.author)
-                    .await?;
-            Issue::filter_by_id(issue.id.clone())
-                .update()
-                .writer(Some(writer))
-                .exec(&mut db)
-                .await?;
-            issue.writer = Some(writer);
-        }
-        for comment in comments
+        let mut unknown: Vec<_> = comments
             .iter_mut()
-            .filter(|comment| comment.writer.is_none())
-        {
-            let (kind, repo) = if comment.issue_id == issue.id {
-                (issue.kind, &issue.repo)
-            } else {
-                (IssueKind::PullRequest, &thread.repo)
+            .map(|comment| {
+                let (kind, repo) = if comment.issue_id == issue.id {
+                    (issue.kind, &issue.repo)
+                } else {
+                    (IssueKind::PullRequest, &thread.repo)
+                };
+                (kind, repo, &comment.author, &mut comment.writer)
+            })
+            .chain([(issue.kind, &issue.repo, &issue.author, &mut issue.writer)])
+            .filter(|(.., writer)| writer.is_none())
+            .collect();
+        let mut asked = HashMap::new();
+        for (kind, repo, author, writer) in &mut unknown {
+            let who = (*kind == IssueKind::PullRequest, *repo, *author);
+            let can = match asked.get(&who) {
+                Some(can) => *can,
+                None => {
+                    let can =
+                        **author == bot || self.can_steer(*kind, &repo_of(repo)?, author).await?;
+                    database::settle_writer(&self.db, *kind, repo, author, can).await?;
+                    asked.insert(who, can);
+                    can
+                }
             };
-            let writer = comment.author == bot
-                || self
-                    .can_steer(kind, &repo_of(repo)?, &comment.author)
-                    .await?;
-            Comment::filter_by_id(comment.id.clone())
-                .update()
-                .writer(Some(writer))
-                .exec(&mut db)
-                .await?;
-            comment.writer = Some(writer);
+            **writer = Some(can);
         }
-        Ok(())
+        Ok(!unknown.is_empty())
     }
 
     async fn converse<T: DeserializeOwned>(
@@ -658,7 +652,7 @@ impl Agents {
                 }
             }
             None => {
-                let mut parts = vec![context.heading(), context.opening()];
+                let mut parts = vec![heading(context.issue), opening(context.issue)];
                 parts.extend(
                     context
                         .comments
@@ -744,12 +738,21 @@ impl Agents {
             std::fs::write(path, &previous.transcript)?;
         }
 
+        let mut path = match &context.path {
+            Some(path) => path.clone(),
+            None => std::env::var("PATH").unwrap_or_default(),
+        };
+        if agent == INTERVIEWER {
+            let tools = std::fs::canonicalize(self.prompts.join("bin"))?;
+            path = format!("{}:{path}", tools.display());
+        }
         let mut command = self.cli.command(&Run {
             message,
             model: &prompt.model,
             prompt: &prompt.body,
             token: &context.thread.token,
             resume: previous.map(|previous| previous.session_id.as_str()),
+            allows: (agent == INTERVIEWER).then_some("repo-history"),
             edits: matches!(
                 agent,
                 TESTER
@@ -763,13 +766,7 @@ impl Agents {
         });
         command
             .current_dir(&work)
-            .env(
-                "PATH",
-                context
-                    .path
-                    .clone()
-                    .unwrap_or_else(|| std::env::var("PATH").unwrap_or_default()),
-            )
+            .env("PATH", path)
             .env("HOME", &home);
         let mut child = command
             .stdout(std::process::Stdio::piped())

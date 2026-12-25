@@ -1,8 +1,9 @@
 import { expect, test } from "./fixtures.ts";
 import { putFiles } from "./app.ts";
-import { addLabel, botReplies, createRepo, deleteRepo, labels, openIssue, reactions, statuses } from "./github.ts";
+import { addLabel, botReplies, branchWithFile, closeIssue, commentOn, createRepo, deleteRepo, labels, openIssue, openPull, reactions, statuses } from "./github.ts";
 import { repoName } from "./run.ts";
 import { app, backlog } from "./seed.ts";
+import { settled } from "./threads.ts";
 import { liveService } from "./tunnel.ts";
 
 const org = process.env.TEST_ORG;
@@ -64,6 +65,43 @@ test("Claude finds in the repo what the issue leaves out, instead of asking for 
     const [reply] = await botReplies(repo, issue.number);
     expect(reply.body).toContain("Warm sap, slow fire");
     await page.goto(`https://github.com/${org}/${repo}/issues/${issue.number}`);
+  } finally {
+    await stop();
+    await deleteRepo(repo);
+  }
+});
+
+test("Claude uses what a past issue agreed instead of asking again, and asks before starting work an open pull request already covers", async ({ page }) => {
+  test.setTimeout(10 * 60_000);
+  const repo = repoName("recalls");
+  await createRepo(repo);
+  await putFiles(repo, app);
+  const past = await openIssue(repo, "Which words should our scripts greet people with?", "We need one house greeting.");
+  await commentOn(repo, past.number, "Decided: the house greeting is `Ahoy, shipmate!`, in every script.");
+  await closeIssue(repo, past.number);
+  await branchWithFile(repo, "farewell", "farewell.sh", '#!/bin/sh\necho "Farewell!"\n');
+  const open = await openPull(repo, "farewell", "Add farewell.sh", "Adds `farewell.sh` at the repo root, printing `Farewell!`.");
+  const { service, stop } = await liveService({
+    AGENT_COMMAND: "claude",
+    ANTHROPIC_UPSTREAM: "https://api.anthropic.com",
+    CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN ?? "",
+  });
+  try {
+    const recalls = await openIssue(repo, "Add a greeting script", `@${bot} Add \`greet.sh\` at the repo root, printing our house greeting, with a shell test under \`tests/\`.`);
+    const overlaps = await openIssue(repo, "Add a farewell script", `@${bot} Add \`farewell.sh\` at the repo root, printing exactly \`Farewell!\`, with a shell test under \`tests/\`.`);
+    const firstReply = async (number: number) => {
+      await expect
+        .poll(async () => (await botReplies(repo, number)).length, { timeout: 5 * 60_000, intervals: [5_000] })
+        .toBeGreaterThanOrEqual(1);
+      return (await botReplies(repo, number))[0].body;
+    };
+    const recalled = await firstReply(recalls.number);
+    expect(recalled).toContain("Ahoy, shipmate!");
+    expect(recalled).toMatch(new RegExp(`(#|/issues/)${past.number}\\b`));
+    expect(await firstReply(overlaps.number)).toMatch(new RegExp(`(#|/pull/)${open.number}\\b`));
+    const thread = await settled(page, service.url, `${org}/${repo}#${overlaps.number}`, (state) => state === "waiting_on_user");
+    expect(await thread.getAttribute("data-stage")).toBe("interviewer");
+    await page.goto(`https://github.com/${org}/${repo}/issues/${overlaps.number}`);
   } finally {
     await stop();
     await deleteRepo(repo);

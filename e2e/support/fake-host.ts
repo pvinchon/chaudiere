@@ -127,13 +127,14 @@ export function pastIssue(
     title,
     body,
     open,
+    merged,
     author,
     author_can_write: author === "ann",
     url: `https://github.com/acme/app/issues/${number}`,
     labels: [],
     updated_at: at,
   };
-  return change(service, "past", { ...acme, past: { Issue: { issue, merged } } });
+  return change(service, "past", { ...acme, past: { Issue: { issue } } });
 }
 
 export function pastComment(service: Service, number: number, id: number, body: string, at = new Date()) {

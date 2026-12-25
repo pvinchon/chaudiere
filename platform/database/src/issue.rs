@@ -17,6 +17,8 @@ pub struct Issue {
 
     pub open: bool,
 
+    pub merged: bool,
+
     pub author: String,
 
     pub url: String,

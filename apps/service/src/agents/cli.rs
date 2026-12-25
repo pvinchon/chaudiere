@@ -15,6 +15,7 @@ pub struct Run<'a> {
     pub prompt: &'a str,
     pub token: &'a str,
     pub resume: Option<&'a str>,
+    pub allows: Option<&'a str>,
     pub edits: bool,
 }
 
@@ -48,6 +49,9 @@ impl AgentCli {
                     .args(["--append-system-prompt", run.prompt]);
                 if let Some(session) = run.resume {
                     command.args(["--resume", session]);
+                }
+                if let Some(allowed) = run.allows {
+                    command.args(["--allowedTools", &format!("Bash({allowed}:*)")]);
                 }
                 if run.edits {
                     command.args(["--permission-mode", "bypassPermissions"]);

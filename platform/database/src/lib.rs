@@ -27,6 +27,8 @@ pub use step::Step;
 pub use thread::{Thread, ThreadState};
 pub use toasty::Db;
 
+use toasty::stmt::Value;
+
 pub async fn record(
     db: &mut impl toasty::Executor,
     thread: i64,
@@ -92,6 +94,91 @@ pub async fn heartbeat(db: &Db, token: &str, until: jiff::Timestamp) -> toasty::
     .exec(&mut db)
     .await?;
     Ok(renewed == 1)
+}
+
+pub struct Found {
+    pub number: i64,
+    pub excerpt: String,
+}
+
+pub async fn search(
+    db: &Db,
+    repo: &str,
+    words: &str,
+    state: &str,
+    except: [String; 2],
+) -> toasty::Result<Vec<Found>> {
+    let mut db = db.clone();
+    let [issue, pull] = except;
+    let rows = toasty::sql::query(
+        "WITH asked AS ( \
+           SELECT replace(plainto_tsquery('english', $2)::text, ' & ', ' | ')::tsquery AS words \
+         ), posts AS ( \
+           SELECT i.number, i.updated_at, i.title, left(concat_ws(E'\n', \
+             CASE WHEN i.writer IS NOT FALSE THEN i.body END, \
+             (SELECT string_agg(c.body, E'\n' ORDER BY c.created_at) FROM comments c \
+              WHERE c.issue_id = i.id AND c.writer IS NOT FALSE \
+              AND NOT EXISTS (SELECT 1 FROM statuses s WHERE s.comment_id = c.id))), 200000) AS body \
+           FROM issues i \
+           WHERE i.repo = $1 AND i.id <> $4 AND i.id <> $5 AND ($3 = '' OR $3 = \
+             CASE WHEN i.open THEN 'open' WHEN i.merged THEN 'merged' ELSE 'closed' END) \
+         ), indexed AS ( \
+           SELECT *, setweight(to_tsvector('english', title), 'A') || to_tsvector('english', body) AS index \
+           FROM posts \
+         ), best AS ( \
+           SELECT number, updated_at, body, words, ts_rank(index, words, 1) AS rank FROM indexed, asked \
+           WHERE numnode(words) = 0 OR index @@ words \
+           ORDER BY rank DESC, updated_at DESC LIMIT 10 \
+         ) \
+         SELECT number, ts_headline('english', body, words, \
+           'StartSel=\"\", StopSel=\"\", MaxFragments=2, MaxWords=40, MinWords=15') \
+         FROM best ORDER BY rank DESC, updated_at DESC",
+    )
+    .bind(repo.to_owned())
+    .bind(words.to_owned())
+    .bind(state.to_owned())
+    .bind(issue)
+    .bind(pull)
+    .exec(&mut db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| {
+            let Value::Record(row) = row else {
+                return None;
+            };
+            let mut fields = row.fields.into_iter();
+            match (fields.next()?, fields.next()?) {
+                (Value::I64(number), Value::String(excerpt)) => Some(Found { number, excerpt }),
+                _ => None,
+            }
+        })
+        .collect())
+}
+
+pub async fn settle_writer(
+    db: &Db,
+    kind: IssueKind,
+    repo: &str,
+    author: &str,
+    writer: bool,
+) -> toasty::Result<()> {
+    let mut db = db.clone();
+    for update in [
+        "UPDATE issues SET writer = $1 WHERE repo = $2 AND author = $3 AND writer IS NULL \
+         AND (kind::text = 'pull_request') = $4",
+        "UPDATE comments SET writer = $1 WHERE author = $3 AND writer IS NULL \
+         AND issue_id IN (SELECT id FROM issues WHERE repo = $2 AND (kind::text = 'pull_request') = $4)",
+    ] {
+        toasty::sql::statement(update)
+            .bind(writer)
+            .bind(repo.to_owned())
+            .bind(author.to_owned())
+            .bind(kind == IssueKind::PullRequest)
+            .exec(&mut db)
+            .await?;
+    }
+    Ok(())
 }
 
 pub async fn add_repo(db: &mut impl toasty::Executor, name: &str) -> toasty::Result<()> {

@@ -57,6 +57,7 @@ async fn store_issue(
         .title(issue.title.clone())
         .body(issue.body.clone())
         .open(issue.open)
+        .merged(issue.merged)
         .author(issue.author.clone())
         .url(issue.url.clone())
         .writer(writer)
