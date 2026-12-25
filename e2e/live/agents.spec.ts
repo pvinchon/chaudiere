@@ -28,10 +28,10 @@ test("mentioning the bot on GitHub gets the interviewer's reply from Claude, on 
     );
     const prefix = `${bot?.replace(/-bot$/, "")}: `;
     const state = async () => (await labels(repo, issue.number)).filter((name) => name.startsWith(prefix));
-    await expect.poll(state, { timeout: 60_000, intervals: [3_000] }).toHaveLength(1);
-    const [settledLabel] = await state();
+    const waiting = [`${prefix}needs interview`];
+    await expect.poll(state, { timeout: 60_000, intervals: [3_000] }).toEqual(waiting);
     await addLabel(repo, issue.number, `${prefix}done`);
-    await expect.poll(state, { timeout: 60_000, intervals: [3_000] }).toEqual([settledLabel]);
+    await expect.poll(state, { timeout: 60_000, intervals: [3_000] }).toEqual(waiting);
     const [reply] = await botReplies(repo, issue.number);
     expect(reply.body.length).toBeGreaterThan(20);
     await expect
