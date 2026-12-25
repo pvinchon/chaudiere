@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { expect, test as base } from "@playwright/test";
 
-const script = resolve(import.meta.dirname, "../live/github-app.ts");
+const deploy = resolve(import.meta.dirname, "../../deploy");
 const others = '[env]\nTEST_ORG_TOKEN = "kept"\nANTHROPIC_API_KEY = "also kept"';
 const names = ["ID", "SLUG", "CLIENT_ID", "CLIENT_SECRET", "PRIVATE_KEY"].map((name) => `GITHUB_APP_${name}`);
 
@@ -28,7 +28,7 @@ async function startWorld() {
     const answer = (status: number, body: unknown) => response.writeHead(status).end(JSON.stringify(body));
     const path = request.url ?? "";
     if (github.failing) return answer(github.failing, { message: "Refused" });
-    if (path === "/orgs/acme") return answer(200, {});
+    if (path === "/users/acme") return answer(200, { login: "acme", type: "Organization" });
     if (path === "/app-manifests/the-code/conversions") {
       github.exists = true;
       return answer(201, { id: 7, slug: "acme-bot", client_id: "client", client_secret: "hidden", pem, webhook_secret: "hook" });
@@ -55,18 +55,21 @@ async function startWorld() {
     writeFileSync(join(bin, command), "#!/bin/sh\n");
     chmodSync(join(bin, command), 0o755);
   }
+  writeFileSync(join(bin, "docker"), `#!/bin/sh\n[ "$1" = info ] || { echo "docker $*"; env; }\n`);
+  chmodSync(join(bin, "docker"), 0o755);
   const file = join(folder, "mise.local.toml");
   writeFileSync(file, others);
   const running = new Set<ReturnType<typeof spawn>>();
 
-  const run = (command: "up" | "down") => {
-    const child = spawn(process.execPath, [script, command], {
+  const run = (command: "up" | "down", script = "github-app.ts", env = {}) => {
+    const child = spawn(process.execPath, [join(deploy, script), command], {
       cwd: folder,
       env: {
         PATH: `${bin}${delimiter}${process.env.PATH}`,
         GITHUB_API_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
         TEST_ORG: "acme",
         NAME: "acme-bot",
+        ...env,
       },
     });
     running.add(child);
@@ -82,7 +85,7 @@ async function startWorld() {
     server.closeAllConnections();
     rmSync(folder, { recursive: true, force: true });
   };
-  return { github, run, stop, pem: String(pem), settings: () => readFileSync(file, "utf8"), write: (text: string) => writeFileSync(file, text) };
+  return { github, run, stop, deployed: () => readFileSync(join(folder, "deploy.local.toml"), "utf8"), pem: String(pem), settings: () => readFileSync(file, "utf8"), write: (text: string) => writeFileSync(file, text) };
 }
 
 async function confirmCreation(up: { output: () => string; says: (text: RegExp) => Promise<void> }) {
@@ -171,4 +174,47 @@ test("an App deleted by hand is replaced by up", async ({ world }) => {
   await confirmCreation(up);
   expect(await up.exit).toBe(0);
   expect(world.settings().match(/^GITHUB_APP_ID = .*$/gm)).toEqual(['GITHUB_APP_ID = "7"']);
+});
+
+test("docker-up creates the bot, starts everything behind a tunnel, and run again asks for nothing", async ({ world }) => {
+  world.github.installed = "all";
+  world.github.logo = true;
+  const env = { ORG: "acme", NAME: "", TEST_ORG: "other", ANTHROPIC_API_KEY: "claude-key" };
+  const first = world.run("up", "docker.ts", env);
+  const manifest = await confirmCreation(first);
+  expect(await first.exit).toBe(0);
+  expect(manifest.name).toBe("chaudiere-acme");
+  const dashboard = first.output().match(/^Dashboard: (.*)$/m)![1];
+  expect(dashboard).toMatch(/^http:\/\/localhost:30\d\d$/);
+  expect(manifest.callback_urls).toEqual([`${dashboard}/sign-in/github/callback`]);
+  expect(first.output()).toMatch(/^docker compose .*--profile tunnel up --build --detach --wait$/m);
+  for (const line of ["TUNNEL=http://tunnel:2000", "GITHUB_APP_SLUG=acme-bot", "ANTHROPIC_API_KEY=claude-key", "DASHBOARD_URL="]) {
+    expect(first.output().split("\n")).toContain(line);
+  }
+  expect(world.settings()).toBe(others);
+
+  const saved = world.deployed();
+  const again = world.run("up", "docker.ts", { ...env, ORG: "" });
+  expect(await again.exit).toBe(0);
+  expect(again.output()).toContain(`Dashboard: ${dashboard}\n`);
+  expect(world.deployed()).toBe(saved);
+
+  const switched = world.run("up", "docker.ts", { ANTHROPIC_API_KEY: "", CLAUDE_CODE_OAUTH_TOKEN: "claude-token" });
+  expect(await switched.exit).toBe(0);
+  expect(world.deployed().match(/^(ANTHROPIC|CLAUDE).*$/gm)).toEqual(['CLAUDE_CODE_OAUTH_TOKEN = "claude-token"', 'ANTHROPIC_API_KEY = ""']);
+
+  const served = world.run("up", "docker.ts", { ...env, DASHBOARD_URL: "https://bot.acme.dev/" });
+  expect(await served.exit).toBe(0);
+  expect(served.output()).toContain("https://bot.acme.dev/sign-in/github/callback");
+  expect(served.output()).toMatch(/^docker compose \S+ \S+ up --build --detach --wait$/m);
+  expect(served.output().split("\n")).toContain("TUNNEL=");
+});
+
+test("docker-up without a Claude key or an org says what to set instead of waiting", async ({ world }) => {
+  const keyless = world.run("up", "docker.ts", { TEST_ORG: "" });
+  expect(await keyless.exit).toBe(1);
+  expect(keyless.output()).toContain("Set ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN");
+  const nowhere = world.run("up", "docker.ts", { TEST_ORG: "", ANTHROPIC_API_KEY: "claude-key" });
+  expect(await nowhere.exit).toBe(1);
+  expect(nowhere.output()).toContain("make docker-up ORG=my-org");
 });

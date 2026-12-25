@@ -1,0 +1,56 @@
+name: chaudiere-service
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: chaudiere
+      POSTGRES_PASSWORD: chaudiere
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U chaudiere"]
+      interval: 1s
+      retries: 30
+
+  service:
+    image: chaudiere
+    build: ..
+    init: true
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${PORT:-3000}:3000"
+    volumes:
+      - data:/data
+    environment:
+      DATABASE_URL: postgresql://chaudiere:chaudiere@postgres:5432/chaudiere
+      CODE_HOST: github
+      DASHBOARD_URL: ${DASHBOARD_URL:-http://localhost:${PORT:-3000}}
+      TUNNEL:
+      GITHUB_APP_ID:
+      GITHUB_APP_SLUG:
+      GITHUB_APP_CLIENT_ID:
+      GITHUB_APP_CLIENT_SECRET:
+      GITHUB_APP_PRIVATE_KEY:
+      GITHUB_WEBHOOK_SECRET:
+      SESSION_SECRET:
+      ANTHROPIC_API_KEY:
+      CLAUDE_CODE_OAUTH_TOKEN:
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/health"]
+      interval: 2s
+      retries: 30
+
+  tunnel:
+    image: cloudflare/cloudflared:2026.12.2
+    profiles: [tunnel]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --metrics 0.0.0.0:2000 --url http://service:3000
+
+volumes:
+  postgres:
+  data:
