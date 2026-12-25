@@ -83,6 +83,28 @@ pub async fn claim(
     Ok(claimed == 1)
 }
 
+pub async fn crash(
+    db: &Db,
+    thread: i64,
+    owner: &str,
+    state: ThreadState,
+    error: &str,
+) -> toasty::Result<bool> {
+    let mut db = db.clone();
+    let crashed = toasty::sql::statement(
+        "UPDATE threads SET state = $1::text::thread_state, expired = NULL, error = $2, updated_at = $3 \
+         WHERE id = $4 AND state = 'running' AND lease_owner = $5",
+    )
+    .bind(state.name().to_owned())
+    .bind(error.to_owned())
+    .bind(jiff::Timestamp::now())
+    .bind(thread)
+    .bind(owner.to_owned())
+    .exec(&mut db)
+    .await?;
+    Ok(crashed == 1)
+}
+
 pub async fn heartbeat(db: &Db, token: &str, until: jiff::Timestamp) -> toasty::Result<bool> {
     let mut db = db.clone();
     let renewed = toasty::sql::statement(
