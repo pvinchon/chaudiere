@@ -1,0 +1,17 @@
+#!/bin/sh
+usage() {
+  echo 'usage: other-repos list' >&2
+  echo '       other-repos fetch <owner>/<name>' >&2
+  exit 2
+}
+
+call() {
+  curl -sS --fail-with-body --get -H "x-api-key: $ANTHROPIC_API_KEY" "$@"
+}
+
+service=${ANTHROPIC_BASE_URL%/proxy/anthropic}/other-repos
+case "$#:$1:$2" in
+  1:list:) call "$service/list" ;;
+  2:fetch:?*) call --data-urlencode "repo=$2" "$service/fetch" ;;
+  *) usage ;;
+esac

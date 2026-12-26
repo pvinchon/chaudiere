@@ -19,6 +19,28 @@ Each issue and pull request carries one state label (`chaudiere: working`, `need
 - **Only writers see the dashboard.** People sign in with GitHub, and get in when they have write access to a repo the bot is installed on. Everyone let in can pause, stop and retry threads.
 - **People merge.** Asked to merge, the bot says that people merge.
 
+- **Public issues only draw on public repos.** See below.
+
+### What the interviewer can see
+
+When a repo leaves a design decision open, because it is new or has no example of what is asked, the interviewer looks at how your other repos do it and suggests the same where it fits. It can read the code, issues and pull requests of the other repos the bot is installed on:
+
+| The issue is in | The interviewer can use |
+|---|---|
+| a public repo | public repos only |
+| a private repo | every repo the bot is installed on, public and private |
+
+The service checks this on GitHub at every look-up, so making a repo public or private counts at once. Only the interviewer sees other repos. What it takes from them is in its comments before anything is built.
+
+Before you install the bot, know what this shares:
+
+- **Private repos are open to each other.** The bot does not compare who can read which repo. Someone who can write to one private repo can learn from the bot what is in any other, and everyone who can read the issue sees the answer.
+- **This crosses accounts.** When one bot is installed on several organizations or personal accounts, a private issue in one can draw on private repos of another. To keep accounts apart, run a separate service for each, with its own GitHub App.
+- **The dashboard shows everything.** Everyone who can sign in sees every thread, including what the interviewer read, even when the only repo they can write to is public.
+- **Comments stay.** When a private repo is made public, the bot's old comments on its issues become public with it.
+
+To keep a repo out of reach, leave it out of the App's installation on GitHub.
+
 ## Running it
 
 You need [mise](https://mise.jdx.dev) and Docker. mise installs the rest (Rust, Node, cloudflared) from `mise.toml`.

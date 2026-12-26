@@ -6,19 +6,21 @@ use topcoat::{
     router::{parse_query_params, route},
 };
 
-use super::{Agents, heading, opening, written};
+use super::{Agents, heading, opening, others::unreadable, written};
 use crate::{proxy::calling_thread, sign_in::Public};
 
 const PAGE: usize = 20_000;
 
 #[derive(Deserialize)]
 struct Search {
+    repo: String,
     words: String,
     state: String,
 }
 
 #[derive(Deserialize)]
 struct Read {
+    repo: String,
     number: String,
     page: String,
 }
@@ -26,12 +28,12 @@ struct Read {
 #[route(GET "/repo-history/search", with(Public))]
 async fn search(cx: &Cx) -> Result<String> {
     let thread = calling_thread(cx).await?;
-    let Search { words, state } = parse_query_params(cx)?;
+    let Search { repo, words, state } = parse_query_params(cx)?;
     if !["", "open", "merged", "closed"].contains(&state.as_str()) {
         return Ok("The state is open, merged or closed.".to_owned());
     }
     context::<Agents>(cx)
-        .search_history(&thread, &words, &state)
+        .search_history(&thread, &repo, &words, &state)
         .await
         .map_err(topcoat::Error::from_anyhow)
 }
@@ -39,9 +41,9 @@ async fn search(cx: &Cx) -> Result<String> {
 #[route(GET "/repo-history/read", with(Public))]
 async fn read(cx: &Cx) -> Result<String> {
     let thread = calling_thread(cx).await?;
-    let Read { number, page } = parse_query_params(cx)?;
+    let Read { repo, number, page } = parse_query_params(cx)?;
     context::<Agents>(cx)
-        .read_history(&thread, &number, page.parse().unwrap_or(1))
+        .read_history(&thread, &repo, &number, page.parse().unwrap_or(1))
         .await
         .map_err(topcoat::Error::from_anyhow)
 }
@@ -70,10 +72,11 @@ impl Agents {
     async fn with_comments(
         &self,
         thread: &Thread,
+        repo: &str,
         number: &str,
     ) -> anyhow::Result<Option<(Issue, Vec<Comment>, bool)>> {
         let mut db = self.db.clone();
-        let Some(mut issue) = Issue::filter_by_id(format!("{}#{number}", thread.repo))
+        let Some(mut issue) = Issue::filter_by_id(format!("{repo}#{number}"))
             .first()
             .exec(&mut db)
             .await?
@@ -100,20 +103,25 @@ impl Agents {
     async fn search_history(
         &self,
         thread: &Thread,
+        repo: &str,
         words: &str,
         state_asked: &str,
     ) -> anyhow::Result<String> {
+        let Some(repo) = &self.readable(thread, repo).await? else {
+            return Ok(unreadable(repo));
+        };
         loop {
             let own = [
                 thread.issue_id.clone(),
                 thread.pull_id().unwrap_or_default(),
             ];
-            let found = database::search(&self.db, &thread.repo, words, state_asked, own).await?;
+            let found = database::search(&self.db, repo, words, state_asked, own).await?;
             let mut lines = Vec::new();
             let mut settled = false;
             for hit in found {
-                if let Some((issue, _, asked)) =
-                    self.with_comments(thread, &hit.number.to_string()).await?
+                if let Some((issue, _, asked)) = self
+                    .with_comments(thread, repo, &hit.number.to_string())
+                    .await?
                 {
                     settled |= asked;
                     lines.push(format!(
@@ -139,15 +147,16 @@ impl Agents {
     async fn read_history(
         &self,
         thread: &Thread,
+        repo: &str,
         number: &str,
         page: usize,
     ) -> anyhow::Result<String> {
+        let Some(repo) = &self.readable(thread, repo).await? else {
+            return Ok(unreadable(repo));
+        };
         let number = number.trim_start_matches('#');
-        let Some((issue, comments, _)) = self.with_comments(thread, number).await? else {
-            return Ok(format!(
-                "{} has no issue or pull request #{number}.",
-                thread.repo
-            ));
+        let Some((issue, comments, _)) = self.with_comments(thread, repo, number).await? else {
+            return Ok(format!("{repo} has no issue or pull request #{number}."));
         };
         let bot = self.bot_login();
         let mut parts = vec![

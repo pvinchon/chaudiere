@@ -2,11 +2,13 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import type { Service } from "./service.ts";
 
-export async function seedRepo(service: Service, paths: string[], owner = "acme", name = "app") {
+type Seed = { description?: string; private?: boolean };
+
+export async function seedRepo(service: Service, paths: string[], owner = "acme", name = "app", seed: Seed = {}) {
   const response = await fetch(`${service.url}/_fake/repos`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ owner, name, paths }),
+    body: JSON.stringify({ owner, name, paths, ...seed }),
   });
   if (!response.ok) throw new Error(`seeding failed: ${response.status} ${await response.text()}`);
 }
@@ -64,11 +66,11 @@ export function sha(service: Service, revision: string, owner = "acme", name = "
   return execFileSync("git", ["-C", remote, "rev-parse", revision], { encoding: "utf8" }).trim();
 }
 
-export async function push(service: Service, branch: string, files: Record<string, string>) {
+export async function push(service: Service, branch: string, files: Record<string, string>, owner = "acme", name = "app") {
   const response = await fetch(`${service.url}/_fake/push`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ owner: "acme", name: "app", branch, files }),
+    body: JSON.stringify({ owner, name, branch, files }),
   });
   if (!response.ok) throw new Error(`pushing failed: ${response.status} ${await response.text()}`);
 }
@@ -152,3 +154,5 @@ export function pastComment(service: Service, number: number, id: number, body: 
 export const deleteComment = (service: Service, id: number) => change(service, "delete", { comment: `github:${id}` });
 
 export const failHistory = (service: Service, failing: boolean) => change(service, "fail-history", { failing });
+
+export const setPrivate = (service: Service, isPrivate: boolean) => change(service, "visibility", { ...acme, private: isPrivate });

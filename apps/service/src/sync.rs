@@ -67,7 +67,7 @@ impl Agents {
             .repos()
             .await?
             .iter()
-            .map(codehost::Repo::full_name)
+            .map(|listed| listed.repo.full_name())
             .collect();
         for gone in known.iter().filter(|repo| !listed.contains(&repo.name)) {
             Repo::filter_by_name(gone.name.clone())

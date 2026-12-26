@@ -26,8 +26,8 @@ async function call(method: string, path: string, body?: unknown) {
 
 const org = () => env("TEST_ORG");
 
-export async function createRepo(name: string): Promise<Repo> {
-  const response = await call("POST", `/orgs/${org()}/repos`, { name, auto_init: true, private: false });
+export async function createRepo(name: string, { description = "", isPrivate = false } = {}): Promise<Repo> {
+  const response = await call("POST", `/orgs/${org()}/repos`, { name, description, auto_init: true, private: isPrivate });
   return response.json();
 }
 

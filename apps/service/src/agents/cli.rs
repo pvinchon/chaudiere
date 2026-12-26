@@ -15,7 +15,9 @@ pub struct Run<'a> {
     pub prompt: &'a str,
     pub token: &'a str,
     pub resume: Option<&'a str>,
-    pub allows: Option<&'a str>,
+    pub allows: &'a [&'a str],
+    pub reads: Option<&'a Path>,
+    pub answers: Option<&'a str>,
     pub edits: bool,
 }
 
@@ -50,8 +52,19 @@ impl AgentCli {
                 if let Some(session) = run.resume {
                     command.args(["--resume", session]);
                 }
-                if let Some(allowed) = run.allows {
-                    command.args(["--allowedTools", &format!("Bash({allowed}:*)")]);
+                if !run.allows.is_empty() {
+                    let allowed: Vec<String> = run
+                        .allows
+                        .iter()
+                        .map(|command| format!("Bash({command}:*)"))
+                        .collect();
+                    command.args(["--allowedTools", &allowed.join(",")]);
+                }
+                if let Some(folder) = run.reads {
+                    command.arg("--add-dir").arg(folder);
+                }
+                if let Some(schema) = run.answers {
+                    command.args(["--json-schema", schema]);
                 }
                 if run.edits {
                     command.args(["--permission-mode", "bypassPermissions"]);

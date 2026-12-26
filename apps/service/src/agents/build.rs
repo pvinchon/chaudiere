@@ -63,12 +63,12 @@ fn title_of(agent: &str) -> &'static str {
 }
 
 impl Agents {
-    pub(super) fn place(&self, issue: &Issue) -> PathBuf {
+    pub(super) fn place(&self, issue: &str) -> PathBuf {
         self.data
-            .join(issue.id.replace(|c: char| !c.is_ascii_alphanumeric(), "-"))
+            .join(issue.replace(|c: char| !c.is_ascii_alphanumeric(), "-"))
     }
 
-    async fn git(&self, dir: &Path, args: &[&str]) -> anyhow::Result<String> {
+    pub(super) async fn git(&self, dir: &Path, args: &[&str]) -> anyhow::Result<String> {
         let name = format!("user.name={}", self.bot_login());
         let email = format!("user.email={}@users.noreply.github.com", self.bot_login());
         run(dir, "git", &[&["-c", &name, "-c", &email], args].concat()).await
@@ -90,7 +90,7 @@ impl Agents {
     }
 
     async fn fetch(&self, context: &Work<'_>) -> anyhow::Result<(PathBuf, String)> {
-        let work = self.place(context.issue).join("work");
+        let work = self.place(&context.issue.id).join("work");
         let token = self.code_host.repo_token(&context.repo).await?;
         let url = self.code_host.clone_url(&context.repo, Some(&token)).await;
         let plain = self.code_host.clone_url(&context.repo, None).await;
