@@ -10,7 +10,7 @@ PASSED   = $(if $(ARGS),,@echo $(TREE) > "$$(git rev-parse --git-path passed-$@)
 
 export DATABASE_URL := postgresql://$(DATABASE_USER):$(DATABASE_PASSWORD)@localhost:$(DATABASE_PORT)/$(DATABASE)
 
-.PHONY: dev check fmt build docker-build-service e2e e2e-deps live github-app-up github-app-down demo demo-reset live-tunnel-stop test tree docker-up docker-down docker-destroy postgres-up postgres-down database database-migration
+.PHONY: dev check fmt build docker-build-service e2e e2e-deps live demo demo-init demo-reset demo-destroy live-tunnel-stop test tree docker-init docker-up docker-down docker-destroy postgres-up postgres-down database database-migration
 
 dev: postgres-up database
 	cd $(SERVICE) && topcoat dev
@@ -42,10 +42,10 @@ live: postgres-up build e2e-deps
 	cd $(E2E) && MISE_ENV=live mise exec -- npx playwright test --project=live --workers=1 $(ARGS)
 	$(PASSED)
 
-github-app-up github-app-down:
-	node deploy/github-app.ts $(@:github-app-%=%)
+demo-init demo-destroy:
+	mise exec node -- node deploy/demo.ts $(@:demo-%=%)
 
-demo: postgres-up database build e2e-deps
+demo: demo-init postgres-up database build e2e-deps
 	cd $(E2E) && MISE_ENV=live mise exec -- node live/demo.ts
 
 demo-reset: postgres-up
@@ -62,7 +62,7 @@ test: check e2e live
 tree:
 	@echo $(TREE)
 
-docker-up docker-down docker-destroy:
+docker-init docker-up docker-down docker-destroy:
 	mise exec node -- node deploy/docker.ts $(@:docker-%=%)
 
 postgres-up:

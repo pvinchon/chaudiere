@@ -49,9 +49,9 @@ You need [mise](https://mise.jdx.dev) and Docker, and one command:
 make docker-up
 ```
 
-It asks for a Claude key and for the GitHub org or user that owns your repos, then opens GitHub: click "Create GitHub App", then install it on the repos it should work on. It builds and starts the service, and prints the dashboard's address and the bot's name to mention. The first build takes a few minutes. Run it again to update, or to carry on where it stopped.
+It asks for a Claude key, says where to get one and tests it. It asks for the GitHub org or user that owns your repos, then opens GitHub: click "Create GitHub App", then install it on the repos it should work on. It builds and starts the service, and prints the dashboard's address and the bot's name to mention. The first build takes a few minutes. Run it again to update, or to carry on where it stopped.
 
-`make docker-down` stops it and keeps the data. `make docker-destroy` deletes the bot and all the data. `docker compose -p chaudiere-deploy logs -f` shows the logs.
+`make docker-init` does only the setup, without starting anything. `make docker-down` stops it and keeps the data. `make docker-destroy` deletes the bot and all the data. `docker compose -p chaudiere-deploy logs -f` shows the logs.
 
 Everything else has a default. To choose, add any of these to `make docker-up`, as in `make docker-up ORG=acme`:
 
@@ -97,16 +97,24 @@ CI runs the first two on every push.
 
 ## Real GitHub
 
-`make live` and `make demo` need a GitHub App and its secrets. It is not the bot `make docker-up` creates: an App has one webhook address, so tests and a deployment each need their own.
+`make demo` runs the service on the development database against real GitHub and Claude, with a lasting demo repo seeded from `e2e/live/seed.ts`, so you can use the bot on GitHub as a person would:
 
-1. Run `mise exec -- make github-app-up NAME=<your-bot> ORG=<your-org>`. It opens each GitHub page in turn: click "Create GitHub App", then install it on all repositories, then drag `brand/bot.png` onto its settings page as its logo, with `#0066ff` as the badge background color. It saves the App's keys, a session secret and your org (as `TEST_ORG`) to `mise.local.toml`, which git ignores. Interrupted, it carries on where it stopped when run again. Without `NAME` and `ORG` it uses `chaudiere-bot` and the test org.
-2. Add two more secrets to `mise.local.toml`, under `[env]`: `CLAUDE_CODE_OAUTH_TOKEN`, a Claude subscription token from `claude setup-token`, and `TEST_ORG_TOKEN`, a fine-grained GitHub token limited to that org that can create, change and delete its repos.
+```sh
+mise exec -- make demo
+```
 
-`mise exec -- make github-app-down` opens the App's delete page, waits until GitHub says the App is gone, then removes its settings from `mise.local.toml`. An App made before sign-in existed is replaced by running `make github-app-down`, then `make github-app-up`.
+The first run is a guided setup. For each thing it needs, it says what it is for and how to get it. You paste it, and it is tested and saved to `mise.local.toml`, which git ignores:
 
-To serve the dashboard somewhere else, set `DASHBOARD_URL` to its address and register `<DASHBOARD_URL>/sign-in/github/callback` as a callback URL; `make github-app-up` does that for a new App when `DASHBOARD_URL` is set. When the address is https, the service points the App's webhook at it, at `/webhooks/github`.
+1. A Claude subscription token.
+2. A GitHub org kept for tests, because the live tests create and delete repos in it.
+3. A GitHub token for that org, tested by creating and deleting a temporary public repo.
+4. A bot, apart from the one `make docker-up` creates: an App has one webhook address, so tests and a deployment each need their own. You confirm it on GitHub, install it on all repositories and drop its logo in.
 
-`make demo` runs the service on the development database against real GitHub and Claude, with a lasting demo repo seeded from `e2e/live/seed.ts`, so you can use the bot on GitHub as a person would. `make demo-reset` deletes the demo repo and its data.
+`make demo-init` does only the setup, and `make live` uses the same settings. Run again, it carries on where it stopped, and asks only for what is missing or no longer works.
+
+`make demo-reset` deletes the demo repo and its data. `make demo-destroy` deletes the bot, and keeps the tokens.
+
+To serve the dashboard somewhere else, set `DASHBOARD_URL` to its address and register `<DASHBOARD_URL>/sign-in/github/callback` as a callback URL; `make demo-init` does that for a new App when `DASHBOARD_URL` is set. When the address is https, the service points the App's webhook at it, at `/webhooks/github`.
 
 ## Layout
 
@@ -114,7 +122,7 @@ To serve the dashboard somewhere else, set `DASHBOARD_URL` to its address and re
 - `platform/codehost`: GitHub and the fake code host, behind one enum.
 - `platform/database`: the Postgres models and migrations.
 - `platform/checks`: the repository checks run by `make check`.
-- `deploy/`: the whole installation: the Compose file that runs every app's image, and the scripts behind `make docker-up` and `make github-app-up`. Each app's `Dockerfile` is in its own folder.
+- `deploy/`: the whole installation: the Compose file that runs every app's image, and the scripts behind `make docker-up` and `make demo-init`. Each app's `Dockerfile` is in its own folder.
 - `prompts/`: one prompt per agent, with its model in the frontmatter.
 - `e2e/`: the Playwright tests: `tests/` against the fakes, `live/` against real GitHub and Claude.
 - `.claude/rules/`: what is built and why, one short file per area.
