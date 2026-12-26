@@ -5,6 +5,7 @@ paths:
   - "apps/service/src/issues.rs"
   - "apps/service/src/sync.rs"
   - "apps/service/src/settings.rs"
+  - "apps/service/src/public_address.rs"
   - "e2e/tests/sync.spec.ts"
   - "platform/codehost/src/github_webhook.rs"
   - "platform/codehost/src/change.rs"
@@ -16,6 +17,7 @@ paths:
 
 - Webhooks arrive at `/webhooks/github` on the same port as the dashboard, which is safe to expose because everything else needs a session (see `sign-in.md`).
 - A delivery is accepted only with a valid `X-Hub-Signature-256` for `GITHUB_WEBHOOK_SECRET`; anything else gets 401 and stores nothing.
+- The service points the App's webhook at itself: at the cloudflared whose metrics address is in `TUNNEL`, checked every 5 seconds because a quick tunnel gets a new address each time it starts, or else once at an https `DASHBOARD_URL`. With neither it leaves the webhook alone, as in `make dev` and the live runs. Each move asks every repo for a small sync, to catch what was sent to the old address.
 - The vendor adapter turns a payload into a vendor-neutral `Change` (an issue, or a comment on an issue). The core stores changes, never payloads.
 - Every delivery id is stored in `deliveries` in the same transaction as its change. A redelivery hits the primary key, is answered `duplicate` and changes nothing.
 - An issue's id is `owner/repo#number`, so issues and pull requests share one numbering, as on GitHub. A thread stores the `repo` its code and PR are in, set from its issue when it is created. A comment's id is the vendor's, prefixed (`github:<id>`, and `github:review:<id>` for a review comment on a PR's code, which GitHub reacts to elsewhere).

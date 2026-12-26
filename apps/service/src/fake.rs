@@ -105,6 +105,11 @@ async fn labels(cx: &Cx) -> Result<Json<Vec<String>>> {
     Ok(Json(fake(cx)?.labels()))
 }
 
+#[route(GET "/_fake/webhook", with(Public))]
+async fn webhook(cx: &Cx) -> Result<Json<Option<String>>> {
+    Ok(Json(fake(cx)?.webhook()))
+}
+
 #[route(GET "/_fake/reactions", with(Public))]
 async fn reactions(cx: &Cx) -> Result<Json<Vec<String>>> {
     Ok(Json(fake(cx)?.reactions()))

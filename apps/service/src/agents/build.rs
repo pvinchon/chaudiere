@@ -86,7 +86,10 @@ impl Agents {
         run(work, "mise", &["install", "--quiet"]).await?;
         let env: HashMap<String, String> =
             serde_json::from_str(&run(work, "mise", &["env", "--json"]).await?)?;
-        Ok(env.get("PATH").cloned().unwrap_or(path))
+        Ok(match env.get("PATH") {
+            Some(tools) => format!("{tools}:{path}"),
+            None => path,
+        })
     }
 
     async fn fetch(&self, context: &Work<'_>) -> anyhow::Result<(PathBuf, String)> {

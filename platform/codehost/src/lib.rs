@@ -69,6 +69,16 @@ impl CodeHost {
         }
     }
 
+    pub async fn point_webhook_at(&self, url: &str) -> anyhow::Result<()> {
+        match self {
+            CodeHost::GitHub(github) => github.point_webhook_at(url).await,
+            CodeHost::Fake(fake) => {
+                fake.point_webhook_at(url);
+                Ok(())
+            }
+        }
+    }
+
     pub async fn history(&self, repo: &Repo, since: Option<Timestamp>) -> anyhow::Result<History> {
         match self {
             CodeHost::GitHub(github) => Ok(History::GitHub(Box::new(

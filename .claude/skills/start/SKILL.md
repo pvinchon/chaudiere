@@ -1,6 +1,6 @@
 ---
 name: start
-description: Run Chaudiere locally, run its test tiers, and get past a port or database that is already taken. Use when asked to start, run or open the dashboard, to run the e2e or live tests, or when `make dev` or `make docker-up` fails because a port is in use.
+description: Run Chaudiere locally, run its test tiers, and get past a port or database that is already taken. Use when asked to start, run or open the dashboard, to run the service in Docker, to run the e2e or live tests, or when `make dev`, `make postgres-up` or `make docker-up` fails because a port or Docker network is taken.
 ---
 
 # Starting Chaudiere
@@ -15,7 +15,7 @@ This starts the shared Postgres container, creates this checkout's database if i
 
 ## Code host
 
-`CODE_HOST` is `fake` by default: the dashboard starts with an empty, in-memory code host that the e2e tests seed through `/_fake/*`. To browse the real test org, run `CODE_HOST=github MISE_ENV=live mise exec -- make dev`.
+`CODE_HOST` is `fake` by default: the dashboard starts with an empty, in-memory code host that the e2e tests seed through `/_fake/*`. For real GitHub and Claude, run the demo below.
 
 ## Worktrees
 
@@ -27,6 +27,16 @@ If 5600 is taken by something else, set another port in `mise.local.toml`:
 [env]
 DATABASE_PORT = "5601"
 ```
+
+## In Docker, as people deploy it
+
+```sh
+make docker-up
+```
+
+This builds the image and runs it on real GitHub and Claude, with its own Postgres and a Cloudflare tunnel, as the Compose project `chaudiere-deploy`, apart from `make dev`. Its bot is not the test one: its keys are in the main checkout's `deploy.local.toml`. The first run needs a person, to say who owns the repos and to confirm two GitHub pages. `make docker-down` stops it and keeps the data. `make docker-destroy` deletes the bot and the data, so run it only when asked to.
+
+If Docker says "all predefined address pools have been fully subnetted", other projects hold every network. `docker network ls` lists them; ask before removing any.
 
 ## Tests
 
@@ -40,7 +50,7 @@ mise exec -- make live
 
 `make e2e ARGS="tests/<file>.ts"` runs one spec. Each e2e test starts its own copy of the service on a free port with its own database, and drops it afterwards. Videos and traces land in `e2e/test-results/`.
 
-`make live` needs these keys in the main checkout's `mise.local.toml`, under `[env]`: `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`, `SESSION_SECRET`, `TEST_ORG_TOKEN`, `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`. `mise.live.toml` lists them, and `make live` fails straight away if one is missing. `mise exec -- make github-app-up` creates the App and saves all but the last three; `make github-app-down` deletes it. Both open GitHub pages that a person has to confirm.
+`make live` needs these keys in the main checkout's `mise.local.toml`, under `[env]`: `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`, `SESSION_SECRET`, `TEST_ORG_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`. `mise.live.toml` lists them, and `make live` fails straight away if one is missing. `mise exec -- make github-app-up` creates the App and saves all but the last two, with `TEST_ORG` when `ORG` names another org; `make github-app-down` deletes it. Both open GitHub pages that a person has to confirm.
 
 ## Demo
 
@@ -55,5 +65,5 @@ It needs the same keys as `make live`. It creates a demo repo in the test org wi
 ## Stop it
 
 ```sh
-mise exec -- make docker-down
+mise exec -- make postgres-down
 ```

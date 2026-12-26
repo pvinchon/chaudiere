@@ -7,5 +7,4 @@ GITHUB_APP_PRIVATE_KEY = { required = true }
 GITHUB_WEBHOOK_SECRET = { required = true }
 SESSION_SECRET = { required = true }
 TEST_ORG_TOKEN = { required = true }
-ANTHROPIC_API_KEY = { required = true }
 CLAUDE_CODE_OAUTH_TOKEN = { required = true }
