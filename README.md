@@ -48,7 +48,7 @@ Two limits for now. Code in a repo runs in the same container as the service and
 
 ## Developing it
 
-mise installs the tools (Rust, Node, cloudflared) from `mise.toml`.
+mise installs the tools (Rust, Node, cloudflared, Claude Code) from `mise.toml`.
 
 ```sh
 mise install
@@ -77,8 +77,8 @@ CI runs the first two on every push.
 
 `make live` and `make demo` need a GitHub App and its secrets. It is not the bot `make docker-up` creates: an App has one webhook address, so tests and a deployment each need their own.
 
-1. Run `mise exec -- make github-app-up NAME=<your-bot> ORG=<your-org>`. It opens each GitHub page in turn: click "Create GitHub App", then install it on all repositories, then drag `brand/bot.png` onto its settings page as its logo, with `#0066ff` as the badge background color. It saves the App's keys and a session secret to `mise.local.toml`, which git ignores. Interrupted, it carries on where it stopped when run again. Without `NAME` and `ORG` it uses `chaudiere-bot` and the test org.
-2. Add the other secrets that `mise.live.toml` lists to `mise.local.toml`, under `[env]`.
+1. Run `mise exec -- make github-app-up NAME=<your-bot> ORG=<your-org>`. It opens each GitHub page in turn: click "Create GitHub App", then install it on all repositories, then drag `brand/bot.png` onto its settings page as its logo, with `#0066ff` as the badge background color. It saves the App's keys, a session secret and your org (as `TEST_ORG`) to `mise.local.toml`, which git ignores. Interrupted, it carries on where it stopped when run again. Without `NAME` and `ORG` it uses `chaudiere-bot` and the test org.
+2. Add two more secrets to `mise.local.toml`, under `[env]`: `CLAUDE_CODE_OAUTH_TOKEN`, a Claude subscription token from `claude setup-token`, and `TEST_ORG_TOKEN`, a fine-grained GitHub token limited to that org that can create, change and delete its repos.
 
 `mise exec -- make github-app-down` opens the App's delete page, waits until GitHub says the App is gone, then removes its settings from `mise.local.toml`. An App made before sign-in existed is replaced by running `make github-app-down`, then `make github-app-up`.
 

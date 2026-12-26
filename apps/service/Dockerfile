@@ -5,7 +5,9 @@ RUN --mount=type=cache,target=/var/lib/apt/lists --mount=type=cache,target=/var/
 COPY --from=jdxcode/mise:2026.12.11 /usr/local/bin/mise /usr/local/bin/mise
 
 FROM base AS claude
-RUN mise install-into claude@2.1.345 /opt/claude
+WORKDIR /app
+COPY mise.toml .
+RUN mise trust --quiet && mise install-into "claude@$(mise config get tools.claude)" /opt/claude
 
 FROM base AS build
 ENV MISE_TRUSTED_CONFIG_PATHS=/app

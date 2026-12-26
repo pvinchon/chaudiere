@@ -15,7 +15,7 @@ This starts the shared Postgres container, creates this checkout's database if i
 
 ## Code host
 
-`CODE_HOST` is `fake` by default: the dashboard starts with an empty, in-memory code host that the e2e tests seed through `/_fake/*`. To browse the real test org, run `CODE_HOST=github MISE_ENV=live mise exec -- make dev`.
+`CODE_HOST` is `fake` by default: the dashboard starts with an empty, in-memory code host that the e2e tests seed through `/_fake/*`. For real GitHub and Claude, run the demo below.
 
 ## Worktrees
 
@@ -50,7 +50,7 @@ mise exec -- make live
 
 `make e2e ARGS="tests/<file>.ts"` runs one spec. Each e2e test starts its own copy of the service on a free port with its own database, and drops it afterwards. Videos and traces land in `e2e/test-results/`.
 
-`make live` needs these keys in the main checkout's `mise.local.toml`, under `[env]`: `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`, `SESSION_SECRET`, `TEST_ORG_TOKEN`, `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`. `mise.live.toml` lists them, and `make live` fails straight away if one is missing. `mise exec -- make github-app-up` creates the App and saves all but the last three; `make github-app-down` deletes it. Both open GitHub pages that a person has to confirm.
+`make live` needs these keys in the main checkout's `mise.local.toml`, under `[env]`: `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`, `SESSION_SECRET`, `TEST_ORG_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`. `mise.live.toml` lists them, and `make live` fails straight away if one is missing. `mise exec -- make github-app-up` creates the App and saves all but the last two, with `TEST_ORG` when `ORG` names another org; `make github-app-down` deletes it. Both open GitHub pages that a person has to confirm.
 
 ## Demo
 
