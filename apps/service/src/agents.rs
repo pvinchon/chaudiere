@@ -18,6 +18,7 @@ mod build;
 mod cli;
 mod history;
 mod labels;
+mod others;
 mod status;
 
 pub use cli::AgentCli;
@@ -117,6 +118,16 @@ enum InterviewAction {
     Start,
     Wait,
 }
+
+const INTERVIEW_SCHEMA: &str = r#"{
+    "type": "object",
+    "properties": {
+        "action": { "enum": ["ask", "start", "wait"] },
+        "comment": { "type": "string" },
+        "plan": { "type": "array", "items": { "type": "string" } }
+    },
+    "required": ["action", "comment"]
+}"#;
 
 #[derive(Deserialize)]
 struct Interview {
@@ -626,7 +637,13 @@ impl Agents {
         extra: Option<String>,
     ) -> anyhow::Result<T> {
         let mut db = self.db.clone();
-        let key = format!("{}:{agent}", context.issue.id);
+        let private =
+            agent == INTERVIEWER && self.is_private(&repo_of(&context.issue.repo)?).await?;
+        let key = format!(
+            "{}:{agent}{}",
+            context.issue.id,
+            if private { ":private" } else { "" }
+        );
         let previous = Session::filter_by_id(key.clone())
             .first()
             .exec(&mut db)
@@ -721,9 +738,18 @@ impl Agents {
         session: Option<(String, Option<Session>)>,
     ) -> anyhow::Result<String> {
         let prompt = prompt(&self.prompts, agent)?;
-        let place = self.place(context.issue);
-        let home = place.join("home");
+        let interviews = agent == INTERVIEWER;
+        let place = self.place(&context.issue.id);
         let work = place.join("work");
+        let apart = place.join(INTERVIEWER);
+        if apart.exists() {
+            std::fs::remove_dir_all(&apart)?;
+        }
+        let home = if interviews { &apart } else { &place }.join("home");
+        let others = self.others(&context.issue.id);
+        if interviews {
+            std::fs::create_dir_all(&others)?;
+        }
         std::fs::create_dir_all(&home)?;
         std::fs::create_dir_all(&work)?;
         let previous = session.as_ref().and_then(|(_, previous)| previous.as_ref());
@@ -737,7 +763,7 @@ impl Agents {
             Some(path) => path.clone(),
             None => std::env::var("PATH").unwrap_or_default(),
         };
-        if agent == INTERVIEWER {
+        if interviews {
             let tools = std::fs::canonicalize(self.prompts.join("bin"))?;
             path = format!("{}:{path}", tools.display());
         }
@@ -747,7 +773,13 @@ impl Agents {
             prompt: &prompt.body,
             token: &context.thread.token,
             resume: previous.map(|previous| previous.session_id.as_str()),
-            allows: (agent == INTERVIEWER).then_some("repo-history"),
+            allows: if interviews {
+                &["repo-history", "other-repos"]
+            } else {
+                &[]
+            },
+            reads: interviews.then_some(others.as_path()),
+            answers: interviews.then_some(INTERVIEW_SCHEMA),
             edits: matches!(
                 agent,
                 TESTER

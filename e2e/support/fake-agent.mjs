@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -26,6 +26,10 @@ if (leaked.some((text) => text.includes("fake-token-for-") || text.includes("x-a
 }
 if (prompt.includes("fake-attack")) {
   console.error("a post from someone without write access reached an agent");
+  process.exit(1);
+}
+if (agent !== "interviewer" && existsSync("../interviewer")) {
+  console.error(`what the interviewer read reached the ${agent}`);
   process.exit(1);
 }
 const turn = earlier.length + 1;
@@ -56,11 +60,21 @@ if (history.some((text) => text.includes("fake-attack"))) {
   process.exit(1);
 }
 
+const others = agent === "interviewer" ? (script.others ?? []).map((args) => execFileSync("other-repos", args, { encoding: "utf8" })) : [];
+const fetched = arg("--add-dir");
+const fetchedFiles = fetched
+  ? readdirSync(fetched, { recursive: true })
+      .filter((path) => statSync(join(fetched, path)).isFile())
+      .map((path) => `Fetched ${path}: ${readFileSync(join(fetched, path), "utf8")}`)
+  : [];
+
 const diagnostics = [
   `Fake agent on ${model}, turn ${turn} of this session.`,
   `Code: ${existsSync(".git") ? execFileSync("git", ["ls-files"], { encoding: "utf8" }).trim().split("\n").join(", ") : ""}.`,
   `Environment: ${Object.keys(process.env).sort().join(", ")}.`,
   ...history,
+  ...others,
+  ...fetchedFiles,
 ].join("\n\n");
 
 const answers = {

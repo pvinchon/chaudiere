@@ -7,7 +7,7 @@ use octocrab::{Octocrab, Page, models::AppId};
 use serde::Deserialize;
 
 use crate::{
-    Past, Posted, Pull, Repo, Target,
+    Listed, Past, Posted, Pull, Repo, Target,
     github_webhook::{Comment, Issue, past_comment, past_issue},
 };
 
@@ -25,6 +25,25 @@ struct Owner {
 struct RawRepo {
     name: String,
     owner: Owner,
+    private: bool,
+    description: Option<String>,
+    language: Option<String>,
+    pushed_at: Option<Timestamp>,
+}
+
+impl From<RawRepo> for Listed {
+    fn from(raw: RawRepo) -> Self {
+        Listed {
+            repo: Repo {
+                owner: raw.owner.login,
+                name: raw.name,
+            },
+            public: !raw.private,
+            description: raw.description.unwrap_or_default(),
+            language: raw.language,
+            pushed_at: raw.pushed_at,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -452,7 +471,7 @@ impl GitHub {
         Ok(token.token)
     }
 
-    pub async fn repos(&self) -> anyhow::Result<Vec<Repo>> {
+    pub async fn repos(&self) -> anyhow::Result<Vec<Listed>> {
         let mut repos = Vec::new();
         for client in self.installations().await? {
             for page in 1.. {
@@ -466,16 +485,13 @@ impl GitHub {
                         batch => batch?,
                     };
                 let count = batch.repositories.len();
-                repos.extend(batch.repositories.into_iter().map(|raw| Repo {
-                    owner: raw.owner.login,
-                    name: raw.name,
-                }));
+                repos.extend(batch.repositories.into_iter().map(Listed::from));
                 if count < PAGE_SIZE {
                     break;
                 }
             }
         }
-        repos.sort_by_key(Repo::full_name);
+        repos.sort_by_key(|listed: &Listed| listed.repo.full_name());
         Ok(repos)
     }
 
