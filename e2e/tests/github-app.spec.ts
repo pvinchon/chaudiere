@@ -9,6 +9,7 @@ import { delimiter, join, resolve } from "node:path";
 import { expect, test as base } from "@playwright/test";
 
 const deploy = resolve(import.meta.dirname, "../../deploy");
+const terminal = resolve(import.meta.dirname, "../support/terminal.py");
 const others = '[env]\nTEST_ORG_TOKEN = "kept"\nANTHROPIC_API_KEY = "also kept"';
 const names = ["ID", "SLUG", "CLIENT_ID", "CLIENT_SECRET", "PRIVATE_KEY"].map((name) => `GITHUB_APP_${name}`);
 
@@ -21,14 +22,31 @@ const test = base.extend<{ world: Awaited<ReturnType<typeof startWorld>> }>({
 });
 
 async function startWorld() {
-  const github = { exists: false, logo: false, installed: undefined as "all" | "selected" | undefined, failing: 0 };
+  const github = { exists: false, logo: false, installed: undefined as "all" | "selected" | undefined, failing: 0, denied: "", requests: [] as string[] };
+  const claude = { keys: ["claude-key", "claude-oat-good"] };
   const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const pem = privateKey.export({ type: "pkcs1", format: "pem" });
   const server = createServer((request, response) => {
     const answer = (status: number, body: unknown) => response.writeHead(status).end(JSON.stringify(body));
     const path = request.url ?? "";
+    const token = (request.headers["x-api-key"] ?? request.headers.authorization ?? "").toString().replace("Bearer ", "");
+    if (path === "/v1/models?limit=1") {
+      return claude.keys.includes(token) ? answer(200, {}) : answer(401, { error: { message: "invalid key" } });
+    }
     if (github.failing) return answer(github.failing, { message: "Refused" });
     if (path === "/users/acme") return answer(200, { login: "acme", type: "Organization" });
+    if (path === "/users/someone") return answer(200, { login: "someone", type: "User" });
+    if (token.startsWith("github-token-")) {
+      const step = `${request.method} ${path.replace(/chaudiere-setup-check-\w+/, "check")}`;
+      github.requests.push(step);
+      if (token !== "github-token-good") return answer(401, { message: "Bad credentials" });
+      if (step === github.denied) {
+        response.setHeader("x-accepted-github-permissions", "administration=write");
+        return answer(403, { message: "Resource not accessible by personal access token" });
+      }
+      if (step === "POST /repos/acme/check/pulls") return answer(422, { message: "Validation Failed" });
+      return answer(200, {});
+    }
     if (path === "/app-manifests/the-code/conversions") {
       github.exists = true;
       return answer(201, { id: 7, slug: "acme-bot", client_id: "client", client_secret: "hidden", pem, webhook_secret: "hook" });
@@ -61,13 +79,16 @@ async function startWorld() {
   writeFileSync(file, others);
   const running = new Set<ReturnType<typeof spawn>>();
 
-  const run = (command: "up" | "down", script = "github-app.ts", env = {}) => {
-    const child = spawn(process.execPath, [join(deploy, script), command], {
+  const run = (command: "up" | "down" | "init", script = "github-app.ts", env = {}, inTerminal = false) => {
+    const line = [process.execPath, join(deploy, script), command];
+    const [program, ...args] = inTerminal ? ["/usr/bin/python3", terminal, ...line] : line;
+    const child = spawn(program, args, {
       cwd: folder,
       env: {
         PATH: `${bin}${delimiter}${process.env.PATH}`,
         GITHUB_API_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-        TEST_ORG: "acme",
+        ANTHROPIC_UPSTREAM: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+        ORG: "acme",
         NAME: "acme-bot",
         ...env,
       },
@@ -77,7 +98,7 @@ async function startWorld() {
     child.stdout.on("data", (chunk) => (output += chunk));
     child.stderr.on("data", (chunk) => (output += chunk));
     const exit = once(child, "exit").then(([code]) => code);
-    return { exit, output: () => output, says: (text: string | RegExp) => expect.poll(() => output).toMatch(text), kill: () => child.kill() };
+    return { exit, output: () => output, says: (text: string | RegExp) => expect.poll(() => output).toMatch(text), types: (text: string) => child.stdin.write(`${text}\r`), kill: () => child.kill() };
   };
   const stop = () => {
     for (const child of running) child.kill();
@@ -85,7 +106,7 @@ async function startWorld() {
     server.closeAllConnections();
     rmSync(folder, { recursive: true, force: true });
   };
-  return { github, run, stop, deployed: () => readFileSync(join(folder, "deploy.local.toml"), "utf8"), pem: String(pem), settings: () => readFileSync(file, "utf8"), write: (text: string) => writeFileSync(file, text) };
+  return { github, claude, run, stop, deployed: () => readFileSync(join(folder, "deploy.local.toml"), "utf8"), pem: String(pem), settings: () => readFileSync(file, "utf8"), write: (text: string) => writeFileSync(file, text) };
 }
 
 async function confirmCreation(up: { output: () => string; says: (text: RegExp) => Promise<void> }) {
@@ -147,7 +168,7 @@ test("an App from before sign-in is refused by up and removed by down", async ({
   world.write(`[env]\nGITHUB_APP_ID = "7"\nGITHUB_APP_SLUG = "acme-bot"\nGITHUB_APP_PRIVATE_KEY = '''\n${world.pem}'''\nGITHUB_WEBHOOK_SECRET = "hook"\nTEST_ORG_TOKEN = "kept"`);
   const up = world.run("up");
   expect(await up.exit).toBe(1);
-  expect(up.output()).toContain("Run make github-app-down, then make github-app-up.");
+  expect(up.output()).toContain("Run make demo-destroy, then make demo-init.");
   const down = world.run("down");
   await down.says(/advanced/);
   world.github.exists = false;
@@ -155,14 +176,78 @@ test("an App from before sign-in is refused by up and removed by down", async ({
   expect(world.settings()).toBe('[env]\nTEST_ORG_TOKEN = "kept"');
 });
 
-test("a test App made on another org moves the live tests and the demo to that org", async ({ world }) => {
-  world.github.installed = "selected";
-  const up = world.run("up", "github-app.ts", { ORG: "acme", TEST_ORG: "other" });
-  await confirmCreation(up);
-  await up.says("covers only some repositories");
+test("demo-init asks for each value, tests it, saves it, and run again asks for nothing", async ({ world }) => {
+  const { github, claude, run, settings, write } = world;
+  write("[env]\n");
+  const env = { ORG: "", NAME: "", TEST_ORG: "other" };
+  const first = run("init", "demo.ts", env, true);
+  await first.says(/claude setup-token[^]*Paste the token.*: $/);
+  first.types("claude-key");
+  await first.says(/not a subscription token[^]*Paste the token.*: $/);
+  first.types("claude-oat-bad");
+  await first.says(/Claude refused it: invalid key[^]*Paste the token.*: $/);
+  expect(settings()).toBe("[env]\n");
+  first.types("claude-oat-good");
+  await first.says(/Name of the org \[other\]: /);
+  first.types("someone");
+  await first.says(/someone is a personal account[^]*Name of the org/);
+  first.types("acme");
+  await first.says(/personal-access-tokens\/new\?\S*target_name=acme\S*administration=write[^]*Paste the token.*: $/);
+  github.denied = "DELETE /repos/acme/check";
+  first.types("github-token-good");
+  await first.says(/would not let this token delete a repo: 403 .*administration=write[^]*github\.com\/acme\/chaudiere-setup-check-\w+\/settings[^]*Paste the token.*: $/);
+  expect(settings()).not.toContain("TEST_ORG");
+  github.denied = "";
+  github.requests.length = 0;
+  first.types("github-token-good");
+  github.installed = "selected";
+  const manifest = await confirmCreation(first);
+  expect(manifest.name).toBe("chaudiere-test-acme");
+  expect(github.requests).toEqual(["POST /orgs/acme/repos", "PUT /repos/acme/check/contents/check.txt", "POST /repos/acme/check/issues", "POST /repos/acme/check/pulls", "DELETE /repos/acme/check"]);
+  await first.says("covers only some repositories");
+  github.installed = "all";
+  expect(await first.exit).toBe(0);
+  for (const secret of ["claude-oat", "github-token"]) expect(first.output()).not.toContain(secret);
+
+  const saved = settings();
+  for (const line of ['CLAUDE_CODE_OAUTH_TOKEN = "claude-oat-good"', 'TEST_ORG = "acme"', 'TEST_ORG_TOKEN = "github-token-good"', 'GITHUB_APP_ID = "7"']) {
+    expect(saved.split("\n")).toContain(line);
+  }
+  github.requests.length = 0;
+  const again = run("init", "demo.ts", { ...env, TEST_ORG: "acme" });
+  expect(await again.exit).toBe(0);
+  expect(github.requests).toEqual(["GET /orgs/acme"]);
+  expect(settings()).toBe(saved);
+
+  const moved = run("init", "demo.ts", { ORG: "elsewhere", TEST_ORG: "acme" });
+  expect(await moved.exit).toBe(1);
+  expect(moved.output()).toContain("The test bot is on acme.");
+
+  claude.keys = [];
+  const revoked = run("init", "demo.ts", { ...env, TEST_ORG: "acme" });
+  expect(await revoked.exit).toBe(1);
+  expect(revoked.output()).toMatch(/Claude refused it[^]*Set CLAUDE_CODE_OAUTH_TOKEN, or run make demo-init in a terminal/);
+  expect(settings()).toBe(saved);
+});
+
+test("docker-init takes either kind of Claude key, and Ctrl-C leaves without saving", async ({ world }) => {
+  const env = { ORG: "", NAME: "" };
+  const stopped = world.run("init", "docker.ts", env, true);
+  await stopped.says(/Paste the key or token.*: $/);
+  stopped.types("\x03");
+  expect(await stopped.exit).toBe(130);
+  expect(stopped.output()).not.toContain("Error");
+
   world.github.installed = "all";
-  expect(await up.exit).toBe(0);
-  expect(world.settings()).toMatch(/^TEST_ORG = "acme"$/m);
+  const init = world.run("init", "docker.ts", env, true);
+  await init.says(/Paste the key or token.*: $/);
+  init.types("claude-oat-good");
+  await init.says("Name of the org or user: ");
+  init.types("acme");
+  await confirmCreation(init);
+  expect(await init.exit).toBe(0);
+  expect(init.output()).not.toContain("docker compose");
+  expect(world.deployed()).toContain('CLAUDE_CODE_OAUTH_TOKEN = "claude-oat-good"');
 });
 
 test("settings stay when GitHub refuses to say whether the App exists", async ({ world }) => {
@@ -210,9 +295,9 @@ test("docker-up creates the bot, starts everything behind a tunnel, and run agai
   expect(again.output()).toContain(`Dashboard: ${dashboard}\n`);
   expect(world.deployed()).toBe(saved);
 
-  const switched = world.run("up", "docker.ts", { ANTHROPIC_API_KEY: "", CLAUDE_CODE_OAUTH_TOKEN: "claude-token" });
+  const switched = world.run("up", "docker.ts", { ANTHROPIC_API_KEY: "", CLAUDE_CODE_OAUTH_TOKEN: "claude-oat-good" });
   expect(await switched.exit).toBe(0);
-  expect(world.deployed().match(/^(ANTHROPIC|CLAUDE).*$/gm)).toEqual(['CLAUDE_CODE_OAUTH_TOKEN = "claude-token"', 'ANTHROPIC_API_KEY = ""']);
+  expect(world.deployed().match(/^(ANTHROPIC|CLAUDE).*$/gm)).toEqual(['CLAUDE_CODE_OAUTH_TOKEN = "claude-oat-good"', 'ANTHROPIC_API_KEY = ""']);
 
   const served = world.run("up", "docker.ts", { ...env, DASHBOARD_URL: "https://bot.acme.dev/" });
   expect(await served.exit).toBe(0);
@@ -222,10 +307,10 @@ test("docker-up creates the bot, starts everything behind a tunnel, and run agai
 });
 
 test("docker-up without a Claude key or an org says what to set instead of waiting", async ({ world }) => {
-  const keyless = world.run("up", "docker.ts", { TEST_ORG: "" });
+  const keyless = world.run("up", "docker.ts", { ORG: "" });
   expect(await keyless.exit).toBe(1);
   expect(keyless.output()).toContain("Set ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN");
-  const nowhere = world.run("up", "docker.ts", { TEST_ORG: "", ANTHROPIC_API_KEY: "claude-key" });
+  const nowhere = world.run("up", "docker.ts", { ORG: "", ANTHROPIC_API_KEY: "claude-key" });
   expect(await nowhere.exit).toBe(1);
-  expect(nowhere.output()).toContain("make docker-up ORG=my-org");
+  expect(nowhere.output()).toContain("make docker-init ORG=my-org");
 });

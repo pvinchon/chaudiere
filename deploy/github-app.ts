@@ -6,22 +6,17 @@ import { basename, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { appJwt } from "../e2e/live/app.ts";
 import { APP_KEYS as KEYS, fail, file, remove, save, setting } from "./settings.ts";
+import { GITHUB as API, open } from "./wizard.ts";
 
 type Owner = { login: string; type: string };
 type App = { slug: string; name: string; owner: Owner };
 type Installation = { repository_selection: "all" | "selected"; html_url: string };
 
-const API = process.env.GITHUB_API_URL || "https://api.github.com";
-const TEST_ORG = process.env.TEST_ORG;
 const forTests = !process.env.SETTINGS_FILE;
 
-const chosen = process.env.SETTINGS_FILE ? ` SETTINGS_FILE=${process.env.SETTINGS_FILE}` : "";
+const remake = forTests ? "make demo-init" : "make docker-init";
+const undo = forTests ? "make demo-destroy" : `SETTINGS_FILE=${process.env.SETTINGS_FILE} node deploy/github-app.ts down`;
 const LOGO = resolve(import.meta.dirname, "../brand/bot.png");
-
-function open(url: string) {
-  console.log(`  ${url}`);
-  execFile(process.platform === "darwin" ? "open" : "xdg-open", [url], () => {});
-}
 
 async function ask(path: string) {
   const jwt = appJwt(setting("GITHUB_APP_ID"), setting("GITHUB_APP_PRIVATE_KEY"));
@@ -50,18 +45,18 @@ async function up() {
   if (app) {
     if (set.length < KEYS.length) {
       const missing = KEYS.filter((key) => !set.includes(key));
-      fail(`${app.slug} exists, but ${file} has no ${missing.join(", ")}. Run make github-app-down${chosen}, then make github-app-up${chosen}.`);
+      fail(`${app.slug} exists, but ${file} has no ${missing.join(", ")}. Run ${undo}, then ${remake}.`);
     }
   } else {
     if (saved()) {
       console.log(`The App in ${basename(file)} no longer exists, so its settings are replaced.`);
       remove(KEYS);
     } else if (set.length) {
-      fail(`${file} sets ${set.join(", ")} but no App. Remove them, then run make github-app-up${chosen} again.`);
+      fail(`${file} sets ${set.join(", ")} but no App. Remove them, then run ${remake} again.`);
     }
     await create();
     app = await find<App>("/app");
-    if (!app) fail("GitHub does not know the new App yet. Run make github-app-up again in a minute.");
+    if (!app) fail(`GitHub does not know the new App yet. Run ${remake} again in a minute.`);
   }
   await installed(app);
   console.log(`${app.slug} is ready on ${app.owner.login}.`);
@@ -83,9 +78,8 @@ function settingsPage(app: App) {
 }
 
 async function create() {
-  const org = process.env.ORG || TEST_ORG;
-  const name = process.env.NAME || process.env.GITHUB_APP_SLUG;
-  if (!org || !name) fail("Say which org and name to use: make github-app-up ORG=my-org NAME=my-bot");
+  const { ORG: org, NAME: name } = process.env;
+  if (!org || !name) fail(`Run ${remake}, which says which org and name to use.`);
   const found = await fetch(`${API}/users/${org}`);
   if (!found.ok) fail(`${org} was not found on GitHub (${found.status}).`);
 
@@ -104,7 +98,6 @@ async function create() {
     GITHUB_APP_PRIVATE_KEY: app.pem,
     GITHUB_WEBHOOK_SECRET: app.webhook_secret,
     SESSION_SECRET: randomBytes(32).toString("hex"),
-    ...(forTests && org !== TEST_ORG ? { TEST_ORG: org } : {}),
   });
   console.log(`Created ${app.slug} and saved its keys to ${file}.`);
 }
@@ -212,4 +205,4 @@ function appManifest(org: string, name: string, redirectUrl: string) {
 
 if (process.argv[2] === "up") await up();
 else if (process.argv[2] === "down") await down();
-else fail("Run make github-app-up or make github-app-down.");
+else fail(`Run ${remake} or ${undo}.`);
