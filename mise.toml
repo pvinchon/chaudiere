@@ -3,6 +3,7 @@ rust = { version = "1.100.0", components = "rustfmt,clippy" }
 "cargo:topcoat-cli" = "0.12.1"
 node = "26.13.0"
 cloudflared = "2026.12.2"
+claude = "2.1.345"
 
 [env]
 ENVIRONMENT = "development"

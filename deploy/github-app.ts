@@ -13,6 +13,7 @@ type Installation = { repository_selection: "all" | "selected"; html_url: string
 
 const API = process.env.GITHUB_API_URL || "https://api.github.com";
 const TEST_ORG = process.env.TEST_ORG;
+const forTests = !process.env.SETTINGS_FILE;
 
 const chosen = process.env.SETTINGS_FILE ? ` SETTINGS_FILE=${process.env.SETTINGS_FILE}` : "";
 const LOGO = resolve(import.meta.dirname, "../brand/bot.png");
@@ -103,13 +104,14 @@ async function create() {
     GITHUB_APP_PRIVATE_KEY: app.pem,
     GITHUB_WEBHOOK_SECRET: app.webhook_secret,
     SESSION_SECRET: randomBytes(32).toString("hex"),
+    ...(forTests && org !== TEST_ORG ? { TEST_ORG: org } : {}),
   });
   console.log(`Created ${app.slug} and saved its keys to ${file}.`);
 }
 
 async function installed(app: App) {
   const org = app.owner.login;
-  const enough = (installation?: Installation) => installation && (org !== TEST_ORG || installation.repository_selection === "all");
+  const enough = (installation?: Installation) => installation && (!forTests || installation.repository_selection === "all");
   let shown = "";
   for (;;) {
     const installation = await find<Installation>(`/${app.owner.type === "Organization" ? "orgs" : "users"}/${org}/installation`);

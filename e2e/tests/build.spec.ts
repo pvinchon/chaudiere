@@ -1,6 +1,11 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { expect, test } from "../support/fixtures.ts";
-import { commits, files, pulls } from "../support/fake-host.ts";
+import { commits, files, healthyRepo, pulls, seedRepo } from "../support/fake-host.ts";
 import { issueOpened } from "../support/github-payloads.ts";
+import { root, startService } from "../support/service.ts";
 import { botComments, eventually, issues, script, send, thread, issue, waitForState, statusComments, summaries } from "../support/threads.ts";
 
 test("after the interview a PR is opened with test and implementation commits and progress", async ({ page, service }) => {
@@ -28,6 +33,28 @@ test("after the interview a PR is opened with test and implementation commits an
     "**Implementation review**: approved. The change meets the goal.",
     `**Description**: written on #${pull.number}.`,
   ]);
+});
+
+test("an agent that mise installed for the service still runs in a repo with a mise config of its own", async ({ page }) => {
+  const folder = mkdtempSync(join(tmpdir(), "chaudiere-mise-"));
+  symlinkSync(resolve(root, "e2e/support/fake-agent.mjs"), join(folder, "mise-agent"));
+  writeFileSync(join(folder, "mise.toml"), `[env]\n_.path = ["${folder}"]\n`);
+  const env = JSON.parse(
+    execFileSync("mise", ["exec", "--", "node", "-p", "JSON.stringify(process.env)"], {
+      cwd: folder,
+      env: { ...process.env, MISE_TRUSTED_CONFIG_PATHS: folder },
+      encoding: "utf8",
+    }),
+  );
+  const service = await startService({ env: { PATH: env.PATH, __MISE_DIFF: env.__MISE_DIFF, AGENT_COMMAND: "mise-agent" } });
+  try {
+    await seedRepo(service, healthyRepo);
+    await send(service, issueOpened(1, "Add the feature", "@chaudiere-bot add the feature file"));
+    await waitForState(page, service, 1, "waiting_on_user", "merge");
+  } finally {
+    await service.stop();
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
 
 test("an implementer with nothing left to change hands over to the implementation review", async ({ page, service }) => {

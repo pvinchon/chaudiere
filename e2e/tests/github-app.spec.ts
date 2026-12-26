@@ -155,6 +155,16 @@ test("an App from before sign-in is refused by up and removed by down", async ({
   expect(world.settings()).toBe('[env]\nTEST_ORG_TOKEN = "kept"');
 });
 
+test("a test App made on another org moves the live tests and the demo to that org", async ({ world }) => {
+  world.github.installed = "selected";
+  const up = world.run("up", "github-app.ts", { ORG: "acme", TEST_ORG: "other" });
+  await confirmCreation(up);
+  await up.says("covers only some repositories");
+  world.github.installed = "all";
+  expect(await up.exit).toBe(0);
+  expect(world.settings()).toMatch(/^TEST_ORG = "acme"$/m);
+});
+
 test("settings stay when GitHub refuses to say whether the App exists", async ({ world }) => {
   const settings = `[env]\nGITHUB_APP_ID = "7"\nGITHUB_APP_PRIVATE_KEY = '''\n${world.pem}'''\n`;
   world.write(settings);
@@ -177,7 +187,7 @@ test("an App deleted by hand is replaced by up", async ({ world }) => {
 });
 
 test("docker-up creates the bot, starts everything behind a tunnel, and run again asks for nothing", async ({ world }) => {
-  world.github.installed = "all";
+  world.github.installed = "selected";
   world.github.logo = true;
   const env = { ORG: "acme", NAME: "", TEST_ORG: "other", ANTHROPIC_API_KEY: "claude-key" };
   const first = world.run("up", "docker.ts", env);
@@ -194,6 +204,7 @@ test("docker-up creates the bot, starts everything behind a tunnel, and run agai
   expect(world.settings()).toBe(others);
 
   const saved = world.deployed();
+  expect(saved).not.toContain("TEST_ORG");
   const again = world.run("up", "docker.ts", { ...env, ORG: "" });
   expect(await again.exit).toBe(0);
   expect(again.output()).toContain(`Dashboard: ${dashboard}\n`);
