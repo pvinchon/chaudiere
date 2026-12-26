@@ -106,7 +106,7 @@ function build(role, files) {
   return { done: true, summary: scripted.summary ?? `The fake ${role} wrote ${Object.keys(scripted.files ?? files).join(", ")}.` };
 }
 
-const ask = () =>
+const ask = (extra = {}) =>
   fetch(`${process.env.ANTHROPIC_BASE_URL}/v1/messages`, {
     method: "POST",
     headers: {
@@ -114,7 +114,7 @@ const ask = () =>
       "x-api-key": process.env.ANTHROPIC_API_KEY,
       "x-fake-agent-token": process.env.ANTHROPIC_API_KEY,
     },
-    body: JSON.stringify({ model }),
+    body: JSON.stringify({ model, ...extra }),
   });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -127,6 +127,9 @@ if (slow && process.env.ANTHROPIC_BASE_URL?.includes(`:${slow.port}/`)) {
     await sleep(Math.min(500, until - Date.now()));
     await ask().catch(() => {});
   }
+}
+for (const stall of script.stall?.[agent] ?? []) {
+  await ask({ stall }).then((reply) => reply.text()).catch(() => {});
 }
 const hang = script.hang?.[agent];
 if (hang) {
