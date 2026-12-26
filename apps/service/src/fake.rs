@@ -15,6 +15,10 @@ struct SeedRepo {
     name: String,
     #[serde(default)]
     paths: Vec<String>,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    private: bool,
 }
 
 fn fake(cx: &Cx) -> Result<&Fake> {
@@ -28,9 +32,26 @@ async fn seed_repo(cx: &Cx, Json(seed): Json<SeedRepo>) -> Result<&'static str> 
         name: seed.name,
     };
     fake(cx)?
-        .seed_repo(repo, seed.paths)
+        .seed_repo(repo, seed.paths, seed.description, seed.private)
         .map_err(topcoat::Error::from_anyhow)?;
     Ok("seeded")
+}
+
+#[derive(Deserialize)]
+struct Visibility {
+    owner: String,
+    name: String,
+    private: bool,
+}
+
+#[route(POST "/_fake/visibility", with(Public))]
+async fn set_private(cx: &Cx, Json(set): Json<Visibility>) -> Result<&'static str> {
+    let repo = Repo {
+        owner: set.owner,
+        name: set.name,
+    };
+    fake(cx)?.set_private(&repo, set.private);
+    Ok("set")
 }
 
 #[route(GET "/_fake/pulls", with(Public))]

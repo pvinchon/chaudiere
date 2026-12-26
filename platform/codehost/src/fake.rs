@@ -9,7 +9,7 @@ use anyhow::{Context, bail};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use crate::{Past, Posted, Pull, Repo, Target};
+use crate::{Listed, Past, Posted, Pull, Repo, Target};
 
 #[derive(Default, Serialize, Deserialize)]
 struct World {
@@ -22,6 +22,8 @@ struct World {
 struct SeededRepo {
     repo: Repo,
     paths: Vec<String>,
+    description: String,
+    private: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -170,7 +172,13 @@ impl Fake {
             .join(format!("{}.git", repo.name))
     }
 
-    pub fn seed_repo(&self, repo: Repo, paths: Vec<String>) -> anyhow::Result<()> {
+    pub fn seed_repo(
+        &self,
+        repo: Repo,
+        paths: Vec<String>,
+        description: String,
+        private: bool,
+    ) -> anyhow::Result<()> {
         let remote = self.remote(&repo);
         let draft = self.root.join("drafts").join(&repo.owner).join(&repo.name);
         std::fs::create_dir_all(&remote)?;
@@ -191,15 +199,34 @@ impl Fake {
         git(&draft, &["push", "-q", &url, "main"])?;
         std::fs::remove_dir_all(&draft)?;
         self.with_file("repos.json", |repos: &mut Vec<SeededRepo>| {
-            repos.push(SeededRepo { repo, paths })
+            repos.push(SeededRepo {
+                repo,
+                paths,
+                description,
+                private,
+            })
         });
         Ok(())
     }
 
-    pub fn repos(&self) -> Vec<Repo> {
+    pub fn set_private(&self, repo: &Repo, private: bool) {
+        self.with_file("repos.json", |repos: &mut Vec<SeededRepo>| {
+            for seeded in repos.iter_mut().filter(|seeded| seeded.repo == *repo) {
+                seeded.private = private;
+            }
+        });
+    }
+
+    pub fn repos(&self) -> Vec<Listed> {
         self.seeded()
             .into_iter()
-            .map(|seeded| seeded.repo)
+            .map(|seeded| Listed {
+                repo: seeded.repo,
+                public: !seeded.private,
+                description: seeded.description,
+                language: None,
+                pushed_at: None,
+            })
             .collect()
     }
 

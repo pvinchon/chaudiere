@@ -31,6 +31,14 @@ impl Repo {
     }
 }
 
+pub struct Listed {
+    pub repo: Repo,
+    pub public: bool,
+    pub description: String,
+    pub language: Option<String>,
+    pub pushed_at: Option<Timestamp>,
+}
+
 pub struct Posted {
     pub id: String,
     pub url: String,
@@ -62,7 +70,7 @@ pub enum CodeHost {
 }
 
 impl CodeHost {
-    pub async fn repos(&self) -> anyhow::Result<Vec<Repo>> {
+    pub async fn repos(&self) -> anyhow::Result<Vec<Listed>> {
         match self {
             CodeHost::GitHub(github) => github.repos().await,
             CodeHost::Fake(fake) => Ok(fake.repos()),
