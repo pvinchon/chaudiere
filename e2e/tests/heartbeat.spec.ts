@@ -34,6 +34,19 @@ test("an agent that hangs without progress loses its lease, is taken over, and h
   }
 });
 
+test("a Claude request that goes silent is cut before the lease runs out, and the agent carries on in the same step", async ({ page }) => {
+  const service = await startService({ env: { POLL_MS: "200", LEASE_SECONDS: "12", CLAUDE_SILENCE_SECONDS: "3" } });
+  try {
+    await seedRepo(service, healthyRepo);
+    const stall = script({ stall: { implementer: ["before answering", "halfway"] } });
+    await send(service, issueOpened(1, "Feature", `@chaudiere-bot add it${stall}`));
+    await waitForState(page, service, 1, "waiting_on_user", "merge");
+    await expect(issue(page, 1).locator('[data-step="implementer"]')).toHaveCount(1);
+  } finally {
+    await service.stop();
+  }
+});
+
 test("an agent that keeps talking to Claude through a long run keeps its lease", async ({ page }) => {
   const service = await startService({ env: quick });
   try {

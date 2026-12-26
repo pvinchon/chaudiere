@@ -6,6 +6,7 @@ import { createServer as createHttpServer, type IncomingHttpHeaders } from "node
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { text } from "node:stream/consumers";
 import { finished } from "node:stream/promises";
 
 export const root = resolve(import.meta.dirname, "../..");
@@ -28,10 +29,13 @@ export const BOT = "chaudiere-bot";
 
 async function fakeAnthropic() {
   const requests: IncomingHttpHeaders[] = [];
-  const server = createHttpServer((request, response) => {
+  const server = createHttpServer(async (request, response) => {
     requests.push(request.headers);
-    request.resume();
-    response.writeHead(200, { "content-type": "application/json" }).end('{"type":"message"}');
+    const { stall } = JSON.parse((await text(request)) || "{}");
+    if (stall === "before answering") return;
+    response.writeHead(200, { "content-type": "application/json" });
+    if (stall === "halfway") response.write('{"type":');
+    else response.end('{"type":"message"}');
   }).listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();

@@ -92,7 +92,15 @@ async fn main() {
         url: std::env::var("ANTHROPIC_UPSTREAM")
             .unwrap_or_else(|_| "https://api.anthropic.com".to_owned()),
         credential: proxy::Credential::from_env(),
-        client: reqwest::Client::new(),
+        client: reqwest::Client::builder()
+            .read_timeout(std::time::Duration::from_secs(
+                std::env::var("CLAUDE_SILENCE_SECONDS")
+                    .ok()
+                    .and_then(|seconds| seconds.parse().ok())
+                    .unwrap_or(180),
+            ))
+            .build()
+            .expect("cannot build the client for Claude"),
     };
     let router = dashboard::router()
         .with(db)
