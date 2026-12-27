@@ -9,7 +9,7 @@ const metric = async (page: Page, scope: string, name: string, attribute = "data
   Number(await page.locator(`[data-metrics="${scope}"] [data-metric="${name}"]`).getAttribute(attribute));
 
 test("the metrics page splits time into agents working, waiting on a human, queued and retries", async ({ page }) => {
-  const service = await startService({ env: { WORKERS: "1", POLL_MS: "100" } });
+  const service = await startService({ env: { WORKERS: "1", TIMING_WORK_POLL_MS: "100" } });
   try {
     await seedRepo(service, healthyRepo);
     const first = script({

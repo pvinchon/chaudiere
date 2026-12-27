@@ -9,7 +9,7 @@ async function workers(page: Page, service: Service) {
   await page.goto(`${service.url}/workers`);
 }
 
-const instance = (lease: number) => ({ POLL_MS: "200", LEASE_SECONDS: String(lease) });
+const instance = (lease: number) => ({ TIMING_WORK_POLL_MS: "200", TIMING_WORK_LEASE_SECONDS: String(lease) });
 
 async function busyFirst(page: Page, lease: number) {
   const first = await startService({ env: instance(lease) });
@@ -28,7 +28,7 @@ async function ownerOf(page: Page, service: Service, issue: string) {
 
 test.describe("with one worker", () => {
   test("a second issue waits in the queue until the first finishes", async ({ page }) => {
-    const service = await startService({ env: { WORKERS: "1", POLL_MS: "200" } });
+    const service = await startService({ env: { WORKERS: "1", TIMING_WORK_POLL_MS: "200" } });
     try {
       await seedRepo(service, healthyRepo);
       await send(service, issueOpened(1, "First", `@chaudiere-bot first${script({ delay: 1000 })}`));
@@ -116,7 +116,7 @@ for (const [ending, extra] of [
   ["finishes", {}],
 ] as const) {
   test(`a thread paused from another instance stays paused when its agent ${ending} before its own instance notices`, async ({ page }) => {
-    const first = await startService({ env: { POLL_MS: "60000" } });
+    const first = await startService({ env: { TIMING_WORK_POLL_MS: "60000" } });
     const second = await startService({ join: first });
     try {
       await seedRepo(first, healthyRepo);

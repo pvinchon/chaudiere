@@ -5,7 +5,7 @@ import { issueComment, issueOpened } from "../support/github-payloads.ts";
 import { startService } from "../support/service.ts";
 import { issue, issues, script, send, statusComments, thread, waitForState } from "../support/threads.ts";
 
-const quick = { POLL_MS: "200", LEASE_SECONDS: "5" };
+const quick = { TIMING_WORK_POLL_MS: "200", TIMING_WORK_LEASE_SECONDS: "5" };
 
 test("an agent that hangs without progress loses its lease, is taken over, and hanging again crashes the thread until a mention retries it", async ({
   page,
@@ -35,7 +35,7 @@ test("an agent that hangs without progress loses its lease, is taken over, and h
 });
 
 test("a Claude request that goes silent is cut before the lease runs out, and the agent carries on in the same step", async ({ page }) => {
-  const service = await startService({ env: { POLL_MS: "200", LEASE_SECONDS: "12", CLAUDE_SILENCE_SECONDS: "3" } });
+  const service = await startService({ env: { TIMING_WORK_POLL_MS: "200", TIMING_WORK_LEASE_SECONDS: "12", TIMING_CLAUDE_SILENCE_SECONDS: "3" } });
   try {
     await seedRepo(service, healthyRepo);
     const stall = script({ stall: { implementer: ["before answering", "halfway"] } });
