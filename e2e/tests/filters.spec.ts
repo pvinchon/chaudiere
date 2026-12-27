@@ -8,7 +8,7 @@ import { script, send, thread, issue, waitForState, applyFilter } from "../suppo
 test("each status filter shows exactly the issues whose thread has that status, and every thread keeps its history", async ({
   page,
 }) => {
-  const service = await startService({ env: { WORKERS: "8", POLL_MS: "100" } });
+  const service = await startService({ env: { WORKERS: "8", TIMING_WORK_POLL_MS: "100" } });
   try {
     await seedRepo(service, healthyRepo);
     const slow = script({ slow: { implementer: { port: service.port, ms: 60_000 } } });

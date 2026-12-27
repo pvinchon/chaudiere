@@ -94,7 +94,7 @@ async fn main() {
         credential: proxy::Credential::from_env(),
         client: reqwest::Client::builder()
             .read_timeout(std::time::Duration::from_secs(
-                std::env::var("CLAUDE_SILENCE_SECONDS")
+                std::env::var("TIMING_CLAUDE_SILENCE_SECONDS")
                     .ok()
                     .and_then(|seconds| seconds.parse().ok())
                     .unwrap_or(180),

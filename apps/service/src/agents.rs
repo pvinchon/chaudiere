@@ -73,8 +73,8 @@ impl Pool {
         Pool {
             instance: format!("{host}-{}", &token()[..8]),
             workers: number("WORKERS", 2) as usize,
-            lease: Duration::from_secs(number("LEASE_SECONDS", 600)),
-            poll: Duration::from_millis(number("POLL_MS", 1000)),
+            lease: Duration::from_secs(number("TIMING_WORK_LEASE_SECONDS", 600)),
+            poll: Duration::from_millis(number("TIMING_WORK_POLL_MS", 1000)),
             busy: Mutex::default(),
             wake: Notify::new(),
             relist: AtomicBool::new(true),
