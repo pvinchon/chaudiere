@@ -1,8 +1,14 @@
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    process::Stdio,
+};
 
 use anyhow::Context;
 use serde::Deserialize;
-use tokio::process::Command;
+use tokio::{
+    io::AsyncWriteExt,
+    process::{Child, Command},
+};
 
 #[derive(Clone)]
 pub enum AgentCli {
@@ -10,7 +16,6 @@ pub enum AgentCli {
 }
 
 pub struct Run<'a> {
-    pub message: &'a str,
     pub model: &'a str,
     pub prompt: &'a str,
     pub token: &'a str,
@@ -45,7 +50,8 @@ impl AgentCli {
                     .env_clear()
                     .env("ANTHROPIC_BASE_URL", proxy_url)
                     .env("ANTHROPIC_API_KEY", run.token)
-                    .args(["-p", run.message])
+                    .stdin(Stdio::piped())
+                    .arg("-p")
                     .args(["--output-format", "stream-json", "--verbose"])
                     .args(["--model", run.model])
                     .args(["--append-system-prompt", run.prompt]);
@@ -70,6 +76,19 @@ impl AgentCli {
                     command.args(["--permission-mode", "bypassPermissions"]);
                 }
                 command
+            }
+        }
+    }
+
+    pub fn send(&self, child: &mut Child, message: &str) -> anyhow::Result<()> {
+        match self {
+            AgentCli::Claude { .. } => {
+                let mut stdin = child.stdin.take().context("the agent has no stdin")?;
+                let message = message.to_owned();
+                tokio::spawn(async move {
+                    let _ = stdin.write_all(message.as_bytes()).await;
+                });
+                Ok(())
             }
         }
     }

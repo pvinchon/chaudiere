@@ -10,7 +10,15 @@ const arg = (name) => {
   return at === -1 ? undefined : process.argv[at + 1];
 };
 
-const prompt = arg("-p") ?? "";
+let prompt = "";
+process.stdin.setEncoding("utf8");
+for await (const chunk of process.stdin) {
+  prompt += chunk;
+  if (prompt.includes("fake-quit")) {
+    console.error("the fake agent quit before reading everything");
+    process.exit(4);
+  }
+}
 const model = arg("--model");
 const agent = prompt.match(/^Agent: (\S+)/)?.[1] ?? "unknown";
 const sessionId = arg("--resume") ?? randomUUID();
