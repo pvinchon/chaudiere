@@ -768,7 +768,6 @@ impl Agents {
             path = format!("{}:{path}", tools.display());
         }
         let mut command = self.cli.command(&Run {
-            message,
             model: &prompt.model,
             prompt: &prompt.body,
             token: &context.thread.token,
@@ -800,6 +799,7 @@ impl Agents {
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(true)
             .spawn()?;
+        self.cli.send(&mut child, message)?;
         let stdout = child.stdout.take().context("the agent has no stdout")?;
         let mut stderr = child.stderr.take().context("the agent has no stderr")?;
         let errors = tokio::spawn(async move {

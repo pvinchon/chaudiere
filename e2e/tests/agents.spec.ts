@@ -5,6 +5,7 @@ import { ANTHROPIC_KEY, startService } from "../support/service.ts";
 import { botComments, script, send, thread, issue, issues, waitForState } from "../support/threads.ts";
 
 const asks = script({ interviewer: [{ action: "ask", comment: "Which pages? 1 question left." }] });
+const longerThanAnyArgument = "filler line\n".repeat(100_000);
 
 test("mentioning the bot gets a reply and the thread shows on the dashboard", async ({ page, service }) => {
   await send(service, issueOpened(1, "Add dark mode", "@chaudiere-bot can you take this?"));
@@ -71,6 +72,18 @@ test("an answer resumes the agent's session", async ({ page, service }) => {
   await send(service, issueComment(7, "Follow-up", 70, "Only the settings page"));
   await waitForState(page, service, 7, "waiting_on_user", "merge");
   await expect(botComments(page, 7).nth(1)).toContainText("turn 2 of this session");
+});
+
+test("a message too long for a command line reaches the agent whole", async ({ page, service }) => {
+  await send(service, issueOpened(9, "Long", `@chaudiere-bot hi\n${longerThanAnyArgument}${asks}`));
+  await waitForState(page, service, 9, "waiting_on_user", "interviewer");
+  await expect(botComments(page, 9).first()).toContainText("Which pages? 1 question left.");
+});
+
+test("an agent that quits before reading its whole message gives its own error", async ({ page, service }) => {
+  await send(service, issueOpened(10, "Quits", `@chaudiere-bot fake-quit\n${longerThanAnyArgument}`));
+  await waitForState(page, service, 10, "crashed", "interviewer");
+  await expect(botComments(page, 10).last()).toContainText("the fake agent quit before reading everything");
 });
 
 test("with a subscription token the proxy signs requests with it instead of the API key", async ({ page }) => {
