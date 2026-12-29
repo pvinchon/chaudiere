@@ -5,15 +5,20 @@ import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
 import { fail } from "./settings.ts";
 
-type Prompt = { question: string; otherwise: string; hidden?: boolean; suggestion?: string };
-type Settle = Prompt & { value?: string; explain: () => void; check: (value: string) => Promise<string | undefined> };
+type Prompt = { question: string; hidden?: boolean; suggestion?: string };
+type Settle = Prompt & { otherwise: string; value?: string; explain: () => void | Promise<void>; check: (value: string) => Promise<string | undefined> };
 
 export const GITHUB = process.env.GITHUB_API_URL || "https://api.github.com";
 const CLAUDE = process.env.ANTHROPIC_UPSTREAM || "https://api.anthropic.com";
 
-export function open(url: string) {
+export async function open(url: string, skippable = false) {
+  if (process.stdin.isTTY) {
+    const answer = await ask({ question: `Press Enter to open it in your browser${skippable ? ", or type s to skip" : ""}` });
+    if (skippable && answer) return false;
+  }
   console.log(`  ${url}`);
   execFile(process.platform === "darwin" ? "open" : "xdg-open", [url], () => {});
+  return true;
 }
 
 export function run(command: string, args: string[], env: Record<string, string> = {}) {
@@ -38,15 +43,15 @@ async function ask({ question, hidden, suggestion = "" }: Prompt) {
   return answer || suggestion;
 }
 
-export async function settle({ value, explain, check, ...prompt }: Settle) {
+export async function settle({ value, explain, check, otherwise, ...prompt }: Settle) {
   for (let explained = false; ; ) {
     if (value) {
       const problem = /^[\w.-]+$/.test(value) ? await check(value) : "That has characters that do not belong in it.";
       if (!problem) return value;
       console.log(problem);
     }
-    if (!process.stdin.isTTY) fail(prompt.otherwise);
-    if (!explained) explain();
+    if (!process.stdin.isTTY) fail(otherwise);
+    if (!explained) await explain();
     explained = true;
     value = await ask(prompt);
   }

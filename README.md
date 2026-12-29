@@ -49,7 +49,7 @@ You need [mise](https://mise.jdx.dev) and Docker, and one command:
 make docker-up
 ```
 
-It asks for a Claude key, says where to get one and tests it. It asks for the GitHub org or user that owns your repos, then opens GitHub: click "Create GitHub App", then install it on the repos it should work on. It builds and starts the service, and prints the dashboard's address and the bot's name to mention. The first build takes a few minutes. Run it again to update, or to carry on where it stopped.
+It asks for a Claude key, says where to get one and tests it. It asks for the GitHub org or user that owns your repos, then has you create the bot and install it on GitHub: it says what each page is for, and opens it when you press Enter. It builds and starts the service, and prints the dashboard's address and the bot's name to mention. The first build takes a few minutes. Run it again to update, or to carry on where it stopped.
 
 `make docker-init` does only the setup, without starting anything. `make docker-down` stops it and keeps the data. `make docker-destroy` deletes the bot and all the data. `docker compose -p chaudiere-deploy logs -f` shows the logs.
 
@@ -61,6 +61,7 @@ Everything else has a default. To choose, add any of these to `make docker-up`, 
 | `NAME` | `chaudiere-<org>`; used when the bot is created, and editable on GitHub's page |
 | `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` | taken from your environment, or asked once |
 | `DASHBOARD_URL` | `http://localhost:3000`, or the next free port |
+| `SUBNET` | `10.83.71.0/28`, the containers' own network; pass another each time if yours uses that range |
 
 The answers and the bot's keys are kept in `deploy.local.toml`, which git ignores.
 

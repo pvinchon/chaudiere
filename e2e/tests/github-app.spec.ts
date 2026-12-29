@@ -69,8 +69,10 @@ async function startWorld() {
   execFileSync("git", ["init", "-q", folder]);
   const bin = join(folder, "bin");
   mkdirSync(bin);
+  const windows = join(folder, "windows");
+  writeFileSync(windows, "");
   for (const command of ["open", "xdg-open", "pbcopy"]) {
-    writeFileSync(join(bin, command), "#!/bin/sh\n");
+    writeFileSync(join(bin, command), `#!/bin/sh\necho "$*" >> "${windows}"\n`);
     chmodSync(join(bin, command), 0o755);
   }
   writeFileSync(join(bin, "docker"), `#!/bin/sh\n[ "$1" = info ] || { echo "docker $*"; env; }\n`);
@@ -106,7 +108,7 @@ async function startWorld() {
     server.closeAllConnections();
     rmSync(folder, { recursive: true, force: true });
   };
-  return { github, claude, run, stop, deployed: () => readFileSync(join(folder, "deploy.local.toml"), "utf8"), pem: String(pem), settings: () => readFileSync(file, "utf8"), write: (text: string) => writeFileSync(file, text) };
+  return { github, claude, run, stop, windows: () => readFileSync(windows, "utf8"), deployed: () => readFileSync(join(folder, "deploy.local.toml"), "utf8"), pem: String(pem), settings: () => readFileSync(file, "utf8"), write: (text: string) => writeFileSync(file, text) };
 }
 
 async function confirmCreation(up: { output: () => string; says: (text: RegExp) => Promise<void> }) {
@@ -143,7 +145,8 @@ test("an App comes up, survives an interruption, and goes down leaving the other
   expect(await second.exit).toBe(0);
   expect(second.output()).toContain("acme-bot is ready on acme.");
   expect(second.output()).not.toContain("Create GitHub App");
-  expect(second.output()).toMatch(/no logo yet[^]*#0066ff[^]*brand\/bot\.png\n[^]*settings\/apps\/acme-bot\n/);
+  expect(second.output()).toMatch(/no logo yet, which is optional[^]*#0066ff[^]*brand\/bot\.png\n[^]*settings\/apps\/acme-bot\n/);
+  expect(world.windows()).not.toMatch(/bot\.png|settings\/apps/);
   github.logo = true;
   const third = run("up");
   expect(await third.exit).toBe(0);
@@ -192,6 +195,9 @@ test("demo-init asks for each value, tests it, saves it, and run again asks for 
   first.types("someone");
   await first.says(/someone is a personal account[^]*Name of the org/);
   first.types("acme");
+  await first.says(/GitHub token for acme\r?\n[^]*Press Enter to open it in your browser: /);
+  expect(world.windows()).toBe("");
+  first.types("");
   await first.says(/personal-access-tokens\/new\?\S*target_name=acme\S*administration=write[^]*Paste the token.*: $/);
   github.denied = "DELETE /repos/acme/check";
   first.types("github-token-good");
@@ -201,12 +207,22 @@ test("demo-init asks for each value, tests it, saves it, and run again asks for 
   github.requests.length = 0;
   first.types("github-token-good");
   github.installed = "selected";
+  await first.says(/GitHub bot\r?\n[^]*"Create GitHub App"\.[^]*Press Enter[^]*: /);
+  expect(world.windows()).not.toContain("127.0.0.1");
+  first.types("");
   const manifest = await confirmCreation(first);
   expect(manifest.name).toBe("chaudiere-test-acme");
   expect(github.requests).toEqual(["POST /orgs/acme/repos", "PUT /repos/acme/check/contents/check.txt", "POST /repos/acme/check/issues", "POST /repos/acme/check/pulls", "DELETE /repos/acme/check"]);
-  await first.says("covers only some repositories");
+  await first.says(/covers only some repositories[^]*Press Enter[^]*: /);
+  expect(world.windows()).not.toContain("the-installation");
+  first.types("");
+  await first.says("Waiting for GitHub to say it is installed...");
+  await expect.poll(world.windows).toContain("the-installation");
   github.installed = "all";
+  await first.says(/Bot logo \(optional\)[^]*or type s to skip: /);
+  first.types("s");
   expect(await first.exit).toBe(0);
+  expect(world.windows()).not.toMatch(/bot\.png|settings\/apps/);
   for (const secret of ["claude-oat", "github-token"]) expect(first.output()).not.toContain(secret);
 
   const saved = settings();
@@ -244,8 +260,13 @@ test("docker-init takes either kind of Claude key, and Ctrl-C leaves without sav
   init.types("claude-oat-good");
   await init.says("Name of the org or user: ");
   init.types("acme");
+  await init.says(/GitHub bot[^]*Press Enter[^]*: /);
+  init.types("");
   await confirmCreation(init);
+  await init.says(/or type s to skip: /);
+  init.types("");
   expect(await init.exit).toBe(0);
+  await expect.poll(world.windows).toContain("settings/apps/acme-bot");
   expect(init.output()).not.toContain("docker compose");
   expect(world.deployed()).toContain('CLAUDE_CODE_OAUTH_TOKEN = "claude-oat-good"');
 });
