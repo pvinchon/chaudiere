@@ -40,9 +40,9 @@ async function init() {
   });
   const token = await settle({
     value: process.env.TEST_ORG_TOKEN || setting("TEST_ORG_TOKEN"),
-    explain: () => {
-      console.log(`\nGitHub token for ${org}\nThe demo and the live tests use it to act as you on their repos. The page opens filled in: under "Repository access" choose "All repositories", then generate the token and copy it.`);
-      open(`https://github.com/settings/personal-access-tokens/new?${query}`);
+    explain: async () => {
+      console.log(`\nGitHub token for ${org}\nThe demo and the live tests use it to act as you on their repos. GitHub's page for a new token opens already filled in. There, under "Repository access" choose "All repositories", then generate the token and copy it.`);
+      await open(`https://github.com/settings/personal-access-tokens/new?${query}`);
     },
     question: "Paste the token (it stays hidden)",
     otherwise: "Set TEST_ORG_TOKEN, or run make demo-init in a terminal.",

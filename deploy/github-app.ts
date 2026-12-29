@@ -41,6 +41,7 @@ const saved = () => Boolean(setting("GITHUB_APP_ID") && setting("GITHUB_APP_PRIV
 
 async function up() {
   let app = saved() ? await find<App>("/app") : undefined;
+  let created = false;
   const set = KEYS.filter((key) => setting(key));
   if (app) {
     if (set.length < KEYS.length) {
@@ -57,18 +58,21 @@ async function up() {
     await create();
     app = await find<App>("/app");
     if (!app) fail(`GitHub does not know the new App yet. Run ${remake} again in a minute.`);
+    created = true;
   }
   await installed(app);
   console.log(`${app.slug} is ready on ${app.owner.login}.`);
-  await logo(app);
+  await logo(app, created);
 }
 
-async function logo(app: App) {
+async function logo(app: App, created: boolean) {
   const bot = await fetch(`${API}/users/${app.slug}%5Bbot%5D`).catch(() => undefined);
   if (!bot?.ok || new URL((await bot.json()).avatar_url).pathname.startsWith("/in/")) return;
-  console.log(`It has no logo yet, and GitHub takes one only by hand. Drag this file onto "Display information", and set the badge background color to #0066ff:\n  ${LOGO}`);
-  if (process.platform === "darwin") execFile("open", ["-R", LOGO], () => {});
-  open(settingsPage(app));
+  const how = `Drag this file onto "Display information" on the bot's settings page, and set the badge background color to #0066ff:\n  ${LOGO}`;
+  if (!created) return console.log(`\nThe bot has no logo yet, which is optional. ${how}\n  ${settingsPage(app)}`);
+  const finder = process.platform === "darwin";
+  console.log(`\nBot logo (optional)\nIt is the picture next to the bot's comments, and GitHub takes it only by hand. ${how}${finder ? "\nFinder opens on the file, next to that page." : ""}`);
+  if ((await open(settingsPage(app), true)) && finder) execFile("open", ["-R", LOGO], () => {});
 }
 
 const settingsPath = (owner: Owner) => (owner.type === "Organization" ? `organizations/${owner.login}/settings` : "settings");
@@ -111,8 +115,12 @@ async function installed(app: App) {
     if (enough(installation)) return;
     const page = installation?.html_url ?? `https://github.com/apps/${app.slug}/installations/new`;
     if (page !== shown) {
-      console.log(installation ? 'It covers only some repositories. Choose "All repositories" and save:' : `Install it on ${org}, on all repositories:`);
-      open(page);
+      console.log(
+        installation
+          ? '\nIt covers only some repositories, and the tests create new ones. On the page GitHub shows, choose "All repositories" and save.'
+          : `\nInstall the bot\nIt can only see the repos it is installed on. On the page GitHub shows, choose ${forTests ? '"All repositories", because the tests create new ones' : "all repositories or only those it should work on"}, then click "Install".`,
+      );
+      await open(page);
       console.log("Waiting for GitHub to say it is installed...");
       shown = page;
     }
@@ -125,8 +133,8 @@ async function down() {
   const app = await find<App>("/app");
   if (app) {
     if (process.platform === "darwin") execFile("pbcopy", () => {}).stdin?.end(app.name);
-    console.log(`Click "Delete GitHub App" and confirm with its name, ${app.name}${process.platform === "darwin" ? " (copied, so you can paste it)" : ""}:`);
-    open(`${settingsPage(app)}/advanced`);
+    console.log(`\nDelete the bot\nGitHub deletes a bot only by hand, on its settings page. Click "Delete GitHub App" and confirm with its name, ${app.name}${process.platform === "darwin" ? " (copied, so you can paste it)" : ""}.`);
+    await open(`${settingsPage(app)}/advanced`);
     console.log("Waiting for GitHub to say it is gone...");
     while (await find("/app")) await sleep(2_000);
   }
@@ -143,7 +151,7 @@ function manifestCode(owner: Owner, name: string): Promise<string> {
       if (url.pathname === "/callback") {
         const code = url.searchParams.get("code");
         const valid = url.searchParams.get("state") === state && code;
-        response.end(valid ? "App created. The install page opens next." : "State mismatch.");
+        response.end(valid ? "App created. Go back to the terminal for the next step." : "State mismatch.");
         if (!valid) return;
         server.close();
         server.closeAllConnections();
@@ -164,7 +172,9 @@ function manifestCode(owner: Owner, name: string): Promise<string> {
       );
     });
     server.listen(0, "127.0.0.1", () => {
-      console.log('Click "Create GitHub App" on the page GitHub shows:');
+      console.log(
+        `\nGitHub bot\nChaudiere reads issues, pushes branches and opens pull requests as its own bot, a private GitHub App that belongs to ${owner.login}. Its keys are saved for you. On the page GitHub shows, keep or change its name, then click "Create GitHub App".`,
+      );
       open(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`);
     });
   });
