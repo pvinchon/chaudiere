@@ -73,11 +73,13 @@ fn no_ai_typography() {
 
 #[test]
 fn no_secrets() {
-    let found = lines_where(&files(), |_, line| looks_like_a_secret(line));
+    let found: Vec<String> = lines_where(&files(), |_, line| looks_like_a_secret(line))
+        .iter()
+        .map(|line| format!("{}:{}", line.path, line.number))
+        .collect();
     assert!(
         found.is_empty(),
-        "Secrets belong in mise.local.toml.\n{}",
-        report(&found)
+        "Secrets belong in a file git ignores, such as mise.local.toml: {found:?}"
     );
 }
 
