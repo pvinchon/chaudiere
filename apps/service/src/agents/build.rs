@@ -239,9 +239,7 @@ impl Agents {
         };
         let feedback = if agent == CI_FIXER {
             if thread.ci_passed != Some(false) || thread.ci_sha.as_deref() != Some(&before) {
-                return self
-                    .set(thread.id, ThreadState::WaitingOnUser, Some(MERGE))
-                    .await;
+                return self.set(thread, ThreadState::WaitingOnUser, MERGE).await;
             }
             if thread.attempts >= self.retry_cap {
                 return self
@@ -317,13 +315,9 @@ impl Agents {
             .feedback(None)
             .updated_at(Timestamp::now());
         if agent == CI_FIXER {
+            update.attempts(thread.attempts + 1).exec(&mut db).await?;
             let (state, stage) = self.ready_to_merge(thread.id, work).await?;
-            update
-                .state(state)
-                .stage(stage)
-                .attempts(thread.attempts + 1)
-                .exec(&mut db)
-                .await?;
+            self.set(thread, state, stage).await?;
         } else {
             update
                 .state(ThreadState::Queued)
@@ -399,7 +393,7 @@ impl Agents {
         )
         .await?;
         let (state, stage) = self.ready_to_merge(thread.id, work).await?;
-        self.set(thread.id, state, Some(stage)).await
+        self.set(thread, state, stage).await
     }
 
     pub(super) async fn review(&self, context: &Work<'_>, agent: &str) -> anyhow::Result<()> {
@@ -489,10 +483,15 @@ impl Agents {
         self.reply(context.issue, &decision.comment).await?;
         let mut db = self.db.clone();
         if decision.done {
-            self.tracker
-                .close(&repo_of(&context.issue.repo)?, context.issue.number as u64)
+            let woken = self
+                .woken_by_unread(&mut db, thread, ThreadState::Done, PLANNER)
                 .await?;
-            return self.set(thread.id, ThreadState::Done, None).await;
+            if woken.is_none() {
+                self.tracker
+                    .close(&repo_of(&context.issue.repo)?, context.issue.number as u64)
+                    .await?;
+            }
+            return self.set(thread, ThreadState::Done, PLANNER).await;
         }
         let mut plan = plan_of(thread);
         if plan.is_empty() {
@@ -530,7 +529,7 @@ impl Agents {
             .is_ok();
         if clean {
             let (state, stage) = self.ready_to_merge(thread.id, work).await?;
-            return self.set(thread.id, state, Some(stage)).await;
+            return self.set(thread, state, stage).await;
         }
         let own = context.issue.kind == IssueKind::Issue;
         let command = if own {
@@ -582,7 +581,7 @@ impl Agents {
         )
         .await?;
         let (state, stage) = self.ready_to_merge(thread.id, work).await?;
-        self.set(thread.id, state, Some(stage)).await
+        self.set(thread, state, stage).await
     }
 
     async fn escalate(
@@ -602,13 +601,11 @@ impl Agents {
         let mut db = self.db.clone();
         Thread::filter_by_id(context.thread.id)
             .update()
-            .state(ThreadState::WaitingOnUser)
-            .stage(stage)
             .attempts(0)
-            .updated_at(Timestamp::now())
             .exec(&mut db)
             .await?;
-        Ok(())
+        self.set(context.thread, ThreadState::WaitingOnUser, stage)
+            .await
     }
 
     async fn progress(
@@ -709,7 +706,7 @@ impl Agents {
             "\n\nTo fix it, sort out the above in the repo, then mention me here and I will try again.",
         );
         self.reply(context.issue, &comment).await?;
-        self.set(context.thread.id, ThreadState::Blocked, None)
+        self.set(context.thread, ThreadState::Blocked, &context.thread.stage)
             .await
     }
 }

@@ -1,7 +1,7 @@
 import { expect, test } from "../support/fixtures.ts";
 import { commits, files, humanPull, push } from "../support/fake-host.ts";
 import { issueComment, issueOpened } from "../support/github-payloads.ts";
-import { botComments, script, send, thread, issue, waitForState } from "../support/threads.ts";
+import { botComments, eventually, script, send, thread, issue, waitForState } from "../support/threads.ts";
 
 test("an unclear issue gets one question at a time, then starts after confirmation", async ({ page, service }) => {
   const interview = script({
@@ -31,6 +31,24 @@ test("an unclear issue gets one question at a time, then starts after confirmati
   await send(service, issueComment(1, "Dark mode", 13, "Yes, go"));
   await waitForState(page, service, 1, "waiting_on_user", "merge");
   await expect(botComments(page, 1).last()).toContainText("Starting.");
+});
+
+test("a comment posted while the interviewer runs is read at once, without another post", async ({ page, service }) => {
+  const interview = script({
+    interviewer: [
+      { action: "ask", comment: "Which pages?" },
+      { action: "ask", comment: "Go ahead?" },
+    ],
+    slow: { interviewer: { port: service.port, ms: 3_000 } },
+  });
+  await send(service, issueOpened(1, "Dark mode", `@chaudiere-bot add dark mode${interview}`));
+  await waitForState(page, service, 1, "running", "interviewer");
+  await send(service, issueComment(1, "Dark mode", 11, "Only settings"));
+
+  await eventually(page, service, () => expect(botComments(page, 1)).toHaveCount(2, { timeout: 500 }));
+  await waitForState(page, service, 1, "waiting_on_user", "interviewer");
+  await expect(botComments(page, 1).last()).toContainText("Heard: Only settings.");
+  await expect(issue(page, 1).locator("[data-step]")).toHaveText(["interviewer", "interviewer"]);
 });
 
 test("an obvious issue starts straight away", async ({ page, service }) => {

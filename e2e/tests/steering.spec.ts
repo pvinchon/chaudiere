@@ -1,7 +1,7 @@
 import { expect, test } from "../support/fixtures.ts";
 import { commits, pulls, reactions } from "../support/fake-host.ts";
 import { issueComment, issueOpened, owner, reviewComment } from "../support/github-payloads.ts";
-import { botComments, eventually, issues, script, send, issue, waitForState } from "../support/threads.ts";
+import { botComments, eventually, issues, script, send, issue, thread, waitForState } from "../support/threads.ts";
 
 test("a mention on the bot's PR steers the work, continuing the session on the same PR", async ({ page, service }) => {
   await send(service, issueOpened(1, "Add the feature", "@chaudiere-bot add the feature file"));
@@ -82,4 +82,58 @@ test("a post that needs no work leaves the PR waiting for review, without a repl
   await issues(page, service, "pulls");
   await expect(botComments(page, pull.number)).toHaveCount(replies);
   expect(commits(service, "main..chaudiere/1")).toHaveLength(2);
+});
+
+for (const agent of ["implementation_reviewer", "describer"])
+  test(`a comment posted while the ${agent} runs is read by the interviewer before the PR waits for review`, async ({ page, service }) => {
+    const steps = script({
+      interviewer: [
+        { action: "start", comment: "Starting." },
+        { action: "wait", comment: "Nothing to change." },
+      ],
+      slow: { [agent]: { port: service.port, ms: 3_000 } },
+    });
+    await send(service, issueOpened(1, "Add the feature", `@chaudiere-bot add the feature file${steps}`));
+    await waitForState(page, service, 1, "running", agent);
+    await send(service, issueComment(1, "Add the feature", 73, "Is the empty case handled?"));
+
+    await eventually(page, service, () => expect(botComments(page, 1)).toHaveCount(2, { timeout: 500 }));
+    await waitForState(page, service, 1, "waiting_on_user", "merge");
+    await expect(botComments(page, 1).last()).toContainText("Heard: Is the empty case handled?.");
+    await expect(issue(page, 1).locator("[data-step]").last()).toHaveText("interviewer");
+  });
+
+test("a comment posted during a run does not undo a pause, and is read once the thread is retried", async ({ page, service }) => {
+  const steps = script({
+    interviewer: [
+      { action: "start", comment: "Starting." },
+      { action: "wait", comment: "Nothing to change." },
+    ],
+    slow: { describer: { port: service.port, ms: 5_000 } },
+  });
+  await send(service, issueOpened(1, "Add the feature", `@chaudiere-bot add the feature file${steps}`));
+  await waitForState(page, service, 1, "running", "describer");
+  await send(service, issueComment(1, "Add the feature", 74, "Is the empty case handled?"));
+  await thread(page, 1).getByRole("button", { name: "pause" }).click();
+  await waitForState(page, service, 1, "paused", "describer");
+  await page.waitForTimeout(6_000);
+  await waitForState(page, service, 1, "paused", "describer");
+
+  await thread(page, 1).getByRole("button", { name: "retry" }).click();
+  await eventually(page, service, () =>
+    expect(botComments(page, 1).last()).toContainText("Heard: Is the empty case handled?.", { timeout: 500 }),
+  );
+  await waitForState(page, service, 1, "waiting_on_user", "merge");
+});
+
+test("a mention posted while a run ends blocked retries it", async ({ page, service }) => {
+  const steps = script({
+    tester: [{ done: false, problem: "the toolchain was down" }],
+    slow: { tester: { port: service.port, ms: 3_000 } },
+  });
+  await send(service, issueOpened(1, "Add the feature", `@chaudiere-bot add the feature file${steps}`));
+  await waitForState(page, service, 1, "running", "tester");
+  await send(service, issueComment(1, "Add the feature", 75, "@chaudiere-bot the toolchain is back"));
+  await waitForState(page, service, 1, "waiting_on_user", "merge");
+  await expect(botComments(page, 1).filter({ hasText: "the toolchain was down" })).toHaveCount(1);
 });

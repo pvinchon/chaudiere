@@ -6,12 +6,13 @@ use std::{
 };
 
 use anyhow::{Context, bail};
-use codehost::{CodeHost, Repo, Tracker};
+use codehost::{CodeHost, Repo, Tracker, mentions};
 use database::{
     Comment, Db, Instance, Issue, IssueKind, RunEvent, Session, Step, Thread, ThreadState,
 };
 use jiff::Timestamp;
 use serde::{Deserialize, de::DeserializeOwned};
+use toasty::Executor;
 use tokio::sync::{Mutex, Notify};
 
 mod build;
@@ -148,6 +149,16 @@ struct Decision {
     comment: String,
     #[serde(default)]
     next: Option<String>,
+}
+
+pub fn woken(state: ThreadState, stage: &str, mention: bool) -> Option<&str> {
+    match state {
+        ThreadState::WaitingOnUser if stage == MERGE => Some(INTERVIEWER),
+        ThreadState::WaitingOnUser => Some(stage),
+        ThreadState::Done | ThreadState::Cancelled if mention => Some(INTERVIEWER),
+        ThreadState::Blocked | ThreadState::Crashed if mention => Some(stage),
+        _ => None,
+    }
 }
 
 pub fn plan_of(thread: &Thread) -> Vec<String> {
@@ -424,22 +435,65 @@ impl Agents {
         }
     }
 
-    async fn set(
-        &self,
-        thread: i64,
-        state: ThreadState,
-        stage: Option<&str>,
-    ) -> anyhow::Result<()> {
+    async fn set(&self, thread: &Thread, state: ThreadState, stage: &str) -> anyhow::Result<()> {
         let mut db = self.db.clone();
-        let mut update = Thread::filter_by_id(thread)
+        let mut tx = db.transaction().await?;
+        database::lock(&mut tx, thread.id).await?;
+        let current = Thread::get_by_id(&mut tx, thread.id).await?;
+        if current.state != ThreadState::Running || current.token != thread.token {
+            tx.rollback().await?;
+            return Ok(());
+        }
+        let (state, stage) = match self
+            .woken_by_unread(&mut tx, &current, state, stage)
+            .await?
+        {
+            Some(stage) => (ThreadState::Queued, stage),
+            None => (state, stage),
+        };
+        Thread::filter_by_id(thread.id)
             .update()
             .state(state)
-            .updated_at(Timestamp::now());
-        if let Some(stage) = stage {
-            update = update.stage(stage);
-        }
-        update.exec(&mut db).await?;
+            .stage(stage)
+            .updated_at(Timestamp::now())
+            .exec(&mut tx)
+            .await?;
+        tx.commit().await?;
         Ok(())
+    }
+
+    async fn woken_by_unread<'a>(
+        &self,
+        db: &mut impl Executor,
+        thread: &Thread,
+        state: ThreadState,
+        stage: &'a str,
+    ) -> anyhow::Result<Option<&'a str>> {
+        let mut read = None;
+        for agent in [INTERVIEWER, "interviewer:private", stage] {
+            let session = Session::filter_by_id(format!("{}:{agent}", thread.issue_id))
+                .first()
+                .exec(db)
+                .await?;
+            read = read.max(session.map(|session| session.updated_at));
+        }
+        let bot = self.bot_login();
+        for issue in [Some(thread.issue_id.clone()), thread.pull_id()]
+            .into_iter()
+            .flatten()
+        {
+            for comment in Comment::filter_by_issue_id(issue).exec(db).await? {
+                let unread = comment.author != bot
+                    && comment.writer == Some(true)
+                    && Some(comment.stored_at) > read;
+                if unread
+                    && let Some(stage) = woken(state, stage, mentions(&comment.body, &self.bot))
+                {
+                    return Ok(Some(stage));
+                }
+            }
+        }
+        Ok(None)
     }
 
     pub async fn can_steer(
@@ -510,21 +564,24 @@ impl Agents {
                 .await?;
             thread = Thread::get_by_id(&mut db, thread_id).await?;
         }
+        let mut tx = db.transaction().await?;
+        database::lock(&mut tx, thread_id).await?;
         let mut comments = Comment::filter_by_issue_id(issue.id.clone())
-            .exec(&mut db)
+            .exec(&mut tx)
             .await?;
         let pull = match thread.pull_id().filter(|pull| *pull != issue.id) {
             Some(pull) => {
-                let pull = Issue::get_by_id(&mut db, &pull).await?;
+                let pull = Issue::get_by_id(&mut tx, &pull).await?;
                 comments.extend(
                     Comment::filter_by_issue_id(pull.id.clone())
-                        .exec(&mut db)
+                        .exec(&mut tx)
                         .await?,
                 );
                 Some(pull)
             }
             None => None,
         };
+        tx.commit().await?;
         comments.sort_by_key(|comment| comment.created_at);
         self.settle_writers(&thread, &mut issue, &mut comments)
             .await?;
@@ -559,11 +616,11 @@ impl Agents {
                 };
                 match interview.action {
                     InterviewAction::Ask => {
-                        self.set(thread_id, ThreadState::WaitingOnUser, None)
+                        self.set(&thread, ThreadState::WaitingOnUser, INTERVIEWER)
                             .await?
                     }
                     InterviewAction::Wait => {
-                        self.set(thread_id, ThreadState::WaitingOnUser, Some(waiting))
+                        self.set(&thread, ThreadState::WaitingOnUser, waiting)
                             .await?
                     }
                     InterviewAction::Start => {
@@ -578,8 +635,7 @@ impl Agents {
                                 .exec(&mut db)
                                 .await?;
                         }
-                        self.set(thread_id, ThreadState::Queued, Some(TESTER))
-                            .await?
+                        self.set(&thread, ThreadState::Queued, TESTER).await?
                     }
                 }
             }
@@ -852,7 +908,14 @@ impl Agents {
                 .session_id(output.session_id.clone())
                 .path(file.strip_prefix(&home)?.to_string_lossy().into_owned())
                 .transcript(std::fs::read_to_string(&file)?)
-                .updated_at(Timestamp::now())
+                .updated_at(
+                    context
+                        .comments
+                        .iter()
+                        .map(|comment| comment.stored_at)
+                        .max()
+                        .unwrap_or(Timestamp::UNIX_EPOCH),
+                )
                 .exec(&mut db)
                 .await?;
         }

@@ -1,5 +1,5 @@
 import { expect, test } from "../support/fixtures.ts";
-import { closedIssues, commits, merge, pulls } from "../support/fake-host.ts";
+import { closedIssues, commits, merge, pulls, reactions } from "../support/fake-host.ts";
 import { bot, issueClosed, issueComment, issueOpened, pullRequestMerged } from "../support/github-payloads.ts";
 import { botComments, script, send, thread, issue, issues, waitForState } from "../support/threads.ts";
 
@@ -76,6 +76,30 @@ test("the issue's close webhook, landing while the planner that closed it still 
   await send(service, issueClosed(1, "Add the feature"));
   await waitForState(page, service, 1, "done");
 });
+
+for (const [what, comment, state, seen] of [
+  ["a mention gets 👀 and restarts the interview", "@chaudiere-bot one more thing", "waiting_on_user", true],
+  ["a comment without a mention gets no 👀 and leaves the thread done", "Thanks!", "done", false],
+] as const)
+  test(`while the planner runs, ${what}`, async ({ page, service }) => {
+    const steps = script({
+      interviewer: [
+        { action: "start", comment: "Starting." },
+        { action: "ask", comment: "What should it do?" },
+      ],
+      slow: { planner: { port: service.port, ms: 4_000 } },
+    });
+    await send(service, issueOpened(1, "Add the feature", `@chaudiere-bot add the feature file${steps}`));
+    await waitForState(page, service, 1, "waiting_on_user", "merge");
+    const [pull] = await pulls(service);
+    await merge(service, pull.number);
+    await send(service, pullRequestMerged(pull.number, pull.title, pull.head));
+    await waitForState(page, service, 1, "running", "planner");
+    await send(service, issueComment(1, "Add the feature", 81, comment));
+    await waitForState(page, service, 1, state);
+    expect((await reactions(service)).includes("github:81")).toBe(seen);
+    expect(await closedIssues(service)).toHaveLength(seen ? 0 : 1);
+  });
 
 test("a two-step plan opens the second PR after the first merges, and closes the issue after the second", async ({
   page,

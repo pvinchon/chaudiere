@@ -79,6 +79,7 @@ const fetchedFiles = fetched
 const diagnostics = [
   `Fake agent on ${model}, turn ${turn} of this session.`,
   `Code: ${existsSync(".git") ? execFileSync("git", ["ls-files"], { encoding: "utf8" }).trim().split("\n").join(", ") : ""}.`,
+  `Heard: ${[...prompt.matchAll(/^\S+ wrote on #\d+:\n(.*)$/gm)].map(([, line]) => line).join(" | ") || "nothing new"}.`,
   `Environment: ${Object.keys(process.env).sort().join(", ")}.`,
   ...history,
   ...others,

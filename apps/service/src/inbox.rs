@@ -314,6 +314,11 @@ pub async fn receive(
         )
         .await?;
     }
+    if incoming.is_some()
+        && let Some(thread) = thread_of(&mut tx, change.issue()).await?
+    {
+        database::lock(&mut tx, thread.id).await?;
+    }
     if matches!(change, Change::Issue { closed: true, .. })
         && merged.is_none()
         && let Some(thread) = thread_of(&mut tx, change.issue()).await?
@@ -382,44 +387,24 @@ pub async fn receive(
                     .await?;
                 true
             }
-            Some(thread) if thread.state == ThreadState::WaitingOnUser => {
-                let mut update = Thread::filter_by_id(thread.id)
-                    .update()
-                    .state(ThreadState::Queued)
-                    .updated_at(now);
-                if thread.stage == agents::MERGE {
-                    update = update.stage(agents::INTERVIEWER);
+            Some(thread) => {
+                if let Some(stage) = agents::woken(thread.state, &thread.stage, incoming.mention) {
+                    Thread::filter_by_id(thread.id)
+                        .update()
+                        .state(ThreadState::Queued)
+                        .stage(stage)
+                        .error(None)
+                        .updated_at(now)
+                        .exec(&mut tx)
+                        .await?;
+                    true
+                } else {
+                    let survives_planning = thread.stage != agents::PLANNER
+                        || (incoming.mention && thread.issue_id == issue_id);
+                    survives_planning
+                        && matches!(thread.state, ThreadState::Queued | ThreadState::Running)
                 }
-                update.exec(&mut tx).await?;
-                true
             }
-            Some(thread)
-                if incoming.mention
-                    && matches!(thread.state, ThreadState::Done | ThreadState::Cancelled) =>
-            {
-                Thread::filter_by_id(thread.id)
-                    .update()
-                    .state(ThreadState::Queued)
-                    .stage(agents::INTERVIEWER)
-                    .updated_at(now)
-                    .exec(&mut tx)
-                    .await?;
-                true
-            }
-            Some(thread)
-                if incoming.mention
-                    && matches!(thread.state, ThreadState::Blocked | ThreadState::Crashed) =>
-            {
-                Thread::filter_by_id(thread.id)
-                    .update()
-                    .state(ThreadState::Queued)
-                    .error(None)
-                    .updated_at(now)
-                    .exec(&mut tx)
-                    .await?;
-                true
-            }
-            Some(thread) => matches!(thread.state, ThreadState::Queued | ThreadState::Running),
             None => false,
         };
     }
