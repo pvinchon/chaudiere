@@ -60,6 +60,14 @@ pub async fn ping(db: &Db) -> toasty::Result<()> {
     Ok(())
 }
 
+pub async fn lock(db: &mut impl toasty::Executor, thread: i64) -> toasty::Result<()> {
+    toasty::sql::query("SELECT id FROM threads WHERE id = $1 FOR UPDATE")
+        .bind(thread)
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
 pub async fn claim(
     db: &Db,
     thread: i64,
