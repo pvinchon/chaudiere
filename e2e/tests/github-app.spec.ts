@@ -75,7 +75,7 @@ async function startWorld() {
     writeFileSync(join(bin, command), `#!/bin/sh\necho "$*" >> "${windows}"\n`);
     chmodSync(join(bin, command), 0o755);
   }
-  writeFileSync(join(bin, "docker"), `#!/bin/sh\n[ "$1" = info ] || { echo "docker $*"; env; }\n`);
+  writeFileSync(join(bin, "docker"), `#!/bin/sh\n[ "$1" = info ] && exit\necho "docker $*"\nenv\ncase "$*" in *" logs "*) [ ! -t 0 ] || exec sleep 60 ;; esac\n`);
   chmodSync(join(bin, "docker"), 0o755);
   const file = join(folder, "mise.local.toml");
   writeFileSync(file, others);
@@ -292,7 +292,7 @@ test("an App deleted by hand is replaced by up", async ({ world }) => {
   expect(world.settings().match(/^GITHUB_APP_ID = .*$/gm)).toEqual(['GITHUB_APP_ID = "7"']);
 });
 
-test("docker-up creates the bot, starts everything behind a tunnel, and run again asks for nothing", async ({ world }) => {
+test("docker-up creates the bot, starts everything behind a tunnel, stops on Ctrl+C, and run again asks for nothing", async ({ world }) => {
   world.github.installed = "selected";
   world.github.logo = true;
   const env = { ORG: "acme", NAME: "", TEST_ORG: "other", ANTHROPIC_API_KEY: "claude-key" };
@@ -311,10 +311,18 @@ test("docker-up creates the bot, starts everything behind a tunnel, and run agai
 
   const saved = world.deployed();
   expect(saved).not.toContain("TEST_ORG");
-  const again = world.run("up", "docker.ts", { ...env, ORG: "" });
+  const again = world.run("up", "docker.ts", { ...env, ORG: "", DETACH: "1" });
   expect(await again.exit).toBe(0);
+  expect(again.output()).not.toMatch(/^docker compose .* (logs|stop)/m);
   expect(again.output()).toContain(`Dashboard: ${dashboard}\n`);
   expect(world.deployed()).toBe(saved);
+
+  const watched = world.run("up", "docker.ts", env, true);
+  await watched.says(/Press Ctrl\+C to stop it[^]*docker compose .* logs --follow/);
+  expect(watched.output()).not.toMatch(/docker compose .* stop/);
+  watched.types("\x03");
+  await watched.says(/docker compose .*--profile tunnel stop/);
+  expect(await watched.exit).toBe(0);
 
   const switched = world.run("up", "docker.ts", { ANTHROPIC_API_KEY: "", CLAUDE_CODE_OAUTH_TOKEN: "claude-oat-good" });
   expect(await switched.exit).toBe(0);

@@ -10,8 +10,9 @@ const { claudeProblem, githubApp, isSubscription, ownerProblem, run, settle } = 
 const CLAUDE = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"];
 const PASSED = [...APP_KEYS, ...CLAUDE, "DASHBOARD_URL", "PORT"];
 
-const compose = (args: string[], env?: Record<string, string>) =>
-  run("docker", ["compose", "-f", join(import.meta.dirname, "compose.yaml"), ...args], env);
+const COMPOSE_FILE = join(import.meta.dirname, "compose.yaml");
+
+const compose = (args: string[], env?: Record<string, string>) => run("docker", ["compose", "-f", COMPOSE_FILE, ...args], env);
 
 async function isFree(port: number) {
   const server = createServer().listen(port, "127.0.0.1");
@@ -75,11 +76,19 @@ async function up() {
   const settings = Object.fromEntries(PASSED.map((key) => [key, setting(key) ?? ""]));
   const tunnel = !setting("DASHBOARD_URL");
   if (!tunnel) compose(["--profile", "tunnel", "rm", "--stop", "--force", "tunnel"]);
+  const stay = !process.env.DETACH;
+  if (stay) {
+    for (const signal of ["SIGINT", "SIGHUP"]) process.on(signal, () => {});
+    process.once("exit", (code) => [0, 130].includes(code) && compose(["--profile", "tunnel", "stop"]));
+  }
   compose([...(tunnel ? ["--profile", "tunnel"] : []), "up", "--build", "--detach", "--wait"], {
     ...settings,
     TUNNEL: tunnel ? "http://tunnel:2000" : "",
   });
   console.log(`\nChaudiere is running.\nDashboard: ${dashboard}\nMention @${setting("GITHUB_APP_SLUG")} on an issue to start.`);
+  if (!stay) return;
+  console.log("Press Ctrl+C to stop it.\n");
+  spawnSync("docker", ["compose", "-f", COMPOSE_FILE, "logs", "--follow", "--no-log-prefix", "--tail", "20", "service"], { stdio: "inherit" });
 }
 
 const command = process.argv[2];
