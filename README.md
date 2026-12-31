@@ -49,9 +49,11 @@ You need [mise](https://mise.jdx.dev) and Docker, and one command:
 make docker-up
 ```
 
-It asks for a Claude key, says where to get one and tests it. It asks for the GitHub org or user that owns your repos, then has you create the bot and install it on GitHub: it says what each page is for, and opens it when you press Enter. It builds and starts the service, and prints the dashboard's address and the bot's name to mention. The first build takes a few minutes. Run it again to update, or to carry on where it stopped.
+It asks for a Claude key, says where to get one and tests it. It asks for the GitHub org or user that owns your repos, then has you create the bot and install it on GitHub: it says what each page is for, and opens it when you press Enter. It builds and starts the service, prints the dashboard's address and the bot's name to mention, then stays on the service's logs. Ctrl+C stops it and keeps the data. The first build takes a few minutes. Run it again to update, or to carry on where it stopped.
 
-`make docker-init` does only the setup, without starting anything. `make docker-down` stops it and keeps the data. `make docker-destroy` deletes the bot and all the data. `docker compose -p chaudiere-deploy logs -f` shows the logs.
+`make docker-init` does only the setup, without starting anything. `make docker-destroy` deletes the bot and all the data.
+
+On a server, `make docker-up DETACH=1` leaves it running in the background, and it starts again with Docker. `docker compose -p chaudiere-deploy logs -f` then shows the logs, and `make docker-down` stops it and keeps the data.
 
 Everything else has a default. To choose, add any of these to `make docker-up`, as in `make docker-up ORG=acme`:
 

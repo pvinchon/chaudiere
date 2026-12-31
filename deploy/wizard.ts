@@ -23,7 +23,7 @@ export async function open(url: string, skippable = false) {
 
 export function run(command: string, args: string[], env: Record<string, string> = {}) {
   const { status } = spawnSync(command, args, { stdio: "inherit", env: { ...process.env, ...env } });
-  if (status !== 0) process.exit(status ?? 1);
+  if (status !== 0) process.exit(status ?? 130);
 }
 
 export const githubApp = (command: "up" | "down", env?: Record<string, string>) =>

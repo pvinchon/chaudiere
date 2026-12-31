@@ -34,7 +34,7 @@ DATABASE_PORT = "5601"
 make docker-up
 ```
 
-This builds the image and runs it on real GitHub and Claude, with its own Postgres and a Cloudflare tunnel, as the Compose project `chaudiere-deploy`, apart from `make dev`. Its bot is not the test one: its keys are in the main checkout's `deploy.local.toml`. The first run needs a person at a terminal, to paste a Claude key, say who owns the repos and confirm two GitHub pages; `make docker-init` does only that part. `make docker-down` stops it and keeps the data. `make docker-destroy` deletes the bot and the data, so run it only when asked to.
+This builds the image and runs it on real GitHub and Claude, with its own Postgres and a Cloudflare tunnel, as the Compose project `chaudiere-deploy`, apart from `make dev`. Its bot is not the test one: its keys are in the main checkout's `deploy.local.toml`. The first run needs a person at a terminal, to paste a Claude key, say who owns the repos and confirm two GitHub pages; `make docker-init` does only that part. It stays on the service's logs until Ctrl+C, which stops the service; `make docker-up DETACH=1` returns once it is healthy and leaves it running, so use that without a terminal. `make docker-down` stops it and keeps the data. `make docker-destroy` deletes the bot and the data, so run it only when asked to.
 
 If Docker says "all predefined address pools have been fully subnetted" to `make postgres-up`, other projects hold every network. `docker network ls` lists them; ask before removing any. `make docker-up` has its own range; if Docker says it overlaps, pass another, as in `make docker-up SUBNET=10.99.0.0/28`.
 
