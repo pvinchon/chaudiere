@@ -9,6 +9,7 @@ mod issues;
 mod metrics;
 mod proxy;
 mod public_address;
+mod redeliveries;
 mod settings;
 mod sign_in;
 mod sync;
@@ -34,6 +35,7 @@ async fn main() {
         |_| std::env::temp_dir().join(format!("chaudiere-{}", std::process::id())),
         PathBuf::from,
     );
+    let port = std::env::var("PORT").unwrap_or_else(|_| "3000".to_owned());
     let (tracker, code_host, provider, session_secret, fake) = match required("CODE_HOST").as_str()
     {
         "github" => {
@@ -53,7 +55,7 @@ async fn main() {
         "fake" => {
             let remotes = std::env::var("FAKE_REMOTES")
                 .map_or_else(|_| data.join("fake-remotes"), PathBuf::from);
-            let fake = Fake::new(remotes);
+            let fake = Fake::new(remotes, format!("http://127.0.0.1:{port}"));
             (
                 Tracker::Fake(fake.clone()),
                 CodeHost::Fake(fake.clone()),
@@ -64,7 +66,6 @@ async fn main() {
         }
         other => panic!("CODE_HOST must be github or fake, not {other}"),
     };
-    let port = std::env::var("PORT").unwrap_or_else(|_| "3000".to_owned());
     let agents = Agents {
         db: db.clone(),
         tracker,

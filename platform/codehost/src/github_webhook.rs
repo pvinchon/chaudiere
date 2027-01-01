@@ -182,6 +182,7 @@ struct CheckSuite {
     #[serde(default)]
     head_sha: String,
     conclusion: Option<String>,
+    updated_at: Option<Timestamp>,
 }
 
 #[derive(Deserialize)]
@@ -212,6 +213,7 @@ pub fn parse_ci(event: &str, body: &[u8]) -> anyhow::Result<Option<CiResult>> {
         },
         branch,
         sha: payload.check_suite.head_sha,
+        at: payload.check_suite.updated_at,
         passed: matches!(conclusion.as_str(), "success" | "neutral" | "skipped"),
     }))
 }
@@ -381,6 +383,7 @@ mod tests {
                 },
                 branch: "chaudiere/7".into(),
                 sha: "abc123".into(),
+                at: None,
                 passed: false
             })
         );

@@ -1,15 +1,17 @@
 use std::time::Duration;
 
 use anyhow::Context;
-use database::Repo;
+use tokio::time::Instant;
 
-use crate::agents::Agents;
+use crate::{agents::Agents, redeliveries::Redeliveries};
 
 const CHECK: Duration = Duration::from_secs(5);
 
 impl Agents {
     pub async fn keep_webhook_pointed(self, tunnel: Option<String>) {
         let mut pointed = String::new();
+        let mut redeliveries = Redeliveries::default();
+        let mut ask_at = Instant::now();
         loop {
             let address = match &tunnel {
                 Some(tunnel) => tunnel_address(tunnel).await.unwrap_or_default(),
@@ -19,29 +21,24 @@ impl Agents {
                 None => return,
             };
             if !address.is_empty() && address != pointed {
-                match self.point_webhook_at(&address).await {
+                let url = format!("{address}/webhooks/github");
+                match self.code_host.point_webhook_at(&url).await {
                     Ok(()) => {
                         eprintln!("webhooks arrive at {address}");
-                        pointed = address;
+                        pointed.clone_from(&address);
+                        ask_at = Instant::now();
                     }
                     Err(error) => eprintln!("could not point the webhook at {address}: {error:#}"),
                 }
             }
-            if tunnel.is_none() && !pointed.is_empty() {
-                return;
+            if !address.is_empty() && address == pointed && Instant::now() >= ask_at {
+                if let Err(error) = redeliveries.ask(&self.code_host, self.pool.reach).await {
+                    eprintln!("could not look for failed webhooks: {error:#}");
+                }
+                ask_at = Instant::now() + self.pool.redeliver;
             }
-            tokio::time::sleep(CHECK).await;
+            tokio::time::sleep(CHECK.min(self.pool.redeliver)).await;
         }
-    }
-
-    async fn point_webhook_at(&self, address: &str) -> anyhow::Result<()> {
-        self.code_host
-            .point_webhook_at(&format!("{address}/webhooks/github"))
-            .await?;
-        let mut db = self.db.clone();
-        Repo::all().update().catch_up(true).exec(&mut db).await?;
-        self.pool.sync.notify_one();
-        Ok(())
     }
 }
 

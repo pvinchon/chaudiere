@@ -1,4 +1,4 @@
-use codehost::{Fake, FakePull, Outage, Past, Repo};
+use codehost::{Fake, FakeDelivery, FakePull, Outage, Past, Repo};
 use serde::Deserialize;
 use topcoat::{
     Result,
@@ -129,6 +129,17 @@ async fn labels(cx: &Cx) -> Result<Json<Vec<String>>> {
 #[route(GET "/_fake/webhook", with(Public))]
 async fn webhook(cx: &Cx) -> Result<Json<Option<String>>> {
     Ok(Json(fake(cx)?.webhook()))
+}
+
+#[route(POST "/_fake/deliveries", with(Public))]
+async fn log_delivery(cx: &Cx, Json(delivery): Json<FakeDelivery>) -> Result<&'static str> {
+    fake(cx)?.log_delivery(delivery);
+    Ok("logged")
+}
+
+#[route(GET "/_fake/deliveries", with(Public))]
+async fn deliveries(cx: &Cx) -> Result<Json<Vec<FakeDelivery>>> {
+    Ok(Json(fake(cx)?.deliveries()))
 }
 
 #[route(GET "/_fake/reactions", with(Public))]

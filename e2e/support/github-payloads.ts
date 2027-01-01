@@ -134,24 +134,33 @@ export function checkSuite(branch: string, conclusion: "success" | "failure", sh
   };
 }
 
-export async function deliver(
-  url: string,
-  secret: string,
-  { event, payload }: { event: string; payload: object },
-  delivery = randomUUID(),
-) {
+type Event = { event: string; payload: object };
+
+export function delivery(secret: string, { event, payload }: Event, id: string = randomUUID()) {
   const body = JSON.stringify(payload);
+  return { delivery: id, event, body, signature: sign(secret, body) };
+}
+
+export async function deliver(url: string, secret: string, event: Event, id?: string) {
+  const sent = delivery(secret, event, id);
   const response = await fetch(url, {
     method: "POST",
     headers: {
       "content-type": "application/json",
-      "x-github-event": event,
-      "x-github-delivery": delivery,
-      "x-hub-signature-256": sign(secret, body),
+      "x-github-event": sent.event,
+      "x-github-delivery": sent.delivery,
+      "x-hub-signature-256": sent.signature,
     },
-    body,
+    body: sent.body,
   });
-  return { status: response.status, text: await response.text(), delivery };
+  return { status: response.status, text: await response.text(), delivery: sent.delivery };
+}
+
+export function updatedAt({ event, payload }: Event, at: Date): Event {
+  const dated = Object.entries(payload).map(([name, value]) =>
+    ["issue", "pull_request", "check_suite"].includes(name) ? [name, { ...value, updated_at: at }] : [name, value],
+  );
+  return { event, payload: Object.fromEntries(dated) };
 }
 
 export const reposAdded = () => ({

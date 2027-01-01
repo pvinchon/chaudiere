@@ -9,7 +9,7 @@ use anyhow::{Context, bail};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use crate::{Listed, Past, Posted, Pull, Repo, Target, trouble::Unavailable};
+use crate::{Attempt, Listed, Past, Posted, Pull, Repo, Target, trouble::Unavailable};
 
 #[derive(Default, Serialize, Deserialize)]
 struct World {
@@ -47,9 +47,22 @@ pub struct FakePull {
     pub draft: bool,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+pub struct FakeDelivery {
+    pub delivery: String,
+    pub event: String,
+    pub body: String,
+    pub signature: String,
+    pub at: Timestamp,
+    pub status: u16,
+    #[serde(default)]
+    pub redelivery: bool,
+}
+
 #[derive(Clone)]
 pub struct Fake {
     root: PathBuf,
+    address: String,
     files: Arc<Mutex<()>>,
     ci_logs: Arc<Mutex<Vec<(String, String, String)>>>,
     closed: Arc<Mutex<Vec<String>>>,
@@ -87,9 +100,10 @@ fn git(dir: &Path, args: &[&str]) -> anyhow::Result<()> {
 }
 
 impl Fake {
-    pub fn new(root: PathBuf) -> Self {
+    pub fn new(root: PathBuf, address: String) -> Self {
         Self {
             root,
+            address,
             files: Default::default(),
             ci_logs: Default::default(),
             closed: Default::default(),
@@ -105,6 +119,52 @@ impl Fake {
 
     pub fn webhook(&self) -> Option<String> {
         self.webhook.lock().unwrap().clone()
+    }
+
+    pub fn log_delivery(&self, delivery: FakeDelivery) {
+        self.with_file("deliveries.json", |log: &mut Vec<FakeDelivery>| {
+            log.push(delivery)
+        });
+    }
+
+    pub fn deliveries(&self) -> Vec<FakeDelivery> {
+        self.with_file("deliveries.json", |log: &mut Vec<FakeDelivery>| log.clone())
+    }
+
+    pub fn attempts(&self, since: Timestamp) -> Vec<Attempt> {
+        let attempts = self.deliveries().into_iter().zip(0..);
+        attempts
+            .filter(|(attempt, _)| attempt.at >= since)
+            .map(|(attempt, id)| Attempt {
+                id,
+                delivery: attempt.delivery,
+                at: attempt.at,
+                status: attempt.status,
+                redelivery: attempt.redelivery,
+            })
+            .collect()
+    }
+
+    pub async fn redeliver(&self, attempt: u64) -> anyhow::Result<()> {
+        let known = self.deliveries().into_iter().nth(attempt as usize);
+        let mut again = known.context("no such delivery")?;
+        let answer = reqwest::Client::new()
+            .post(format!("{}/webhooks/github", self.address))
+            .header("x-github-event", &again.event)
+            .header("x-github-delivery", &again.delivery)
+            .header("x-hub-signature-256", &again.signature)
+            .body(again.body.clone())
+            .send()
+            .await;
+        again.status = answer.map_or(502, |answer| answer.status().as_u16());
+        again.at = Timestamp::now();
+        again.redelivery = true;
+        self.log_delivery(again);
+        Ok(())
+    }
+
+    pub fn can_steer(&self, login: &str) -> anyhow::Result<bool> {
+        self.unless_out("can_steer", login, || false)
     }
 
     fn with_file<F: Default + Serialize + DeserializeOwned, T>(
@@ -192,7 +252,7 @@ impl Fake {
         self.with_world(|world| !world.deleted.iter().any(|deleted| deleted == id))
     }
 
-    pub fn history(&self, repo: &Repo, since: Option<Timestamp>) -> anyhow::Result<Vec<Past>> {
+    pub fn history(&self, repo: &Repo) -> anyhow::Result<Vec<Past>> {
         let (failing, mut past) = self.with_world(|world| {
             let past = world.past.iter().filter(|(on, _)| on == repo);
             let past: Vec<Past> = past.map(|(_, past)| past.clone()).collect();
@@ -201,13 +261,6 @@ impl Fake {
         if failing {
             bail!("the fake code host is down");
         }
-        past.retain(|past| {
-            let at = match past {
-                Past::Issue { issue } => issue.updated_at,
-                Past::Comment { comment, .. } => comment.created_at,
-            };
-            at >= since
-        });
         past.sort_by_key(|past| matches!(past, Past::Comment { .. }));
         Ok(past)
     }
@@ -558,7 +611,10 @@ mod tests {
     #[test]
     fn instances_sharing_remotes_share_comments() {
         let root = std::env::temp_dir().join(format!("fake-comments-{}", std::process::id()));
-        let (first, second) = (Fake::new(root.clone()), Fake::new(root.clone()));
+        let (first, second) = (
+            Fake::new(root.clone(), String::new()),
+            Fake::new(root.clone(), String::new()),
+        );
         let repo = Repo {
             owner: "acme".to_owned(),
             name: "app".to_owned(),

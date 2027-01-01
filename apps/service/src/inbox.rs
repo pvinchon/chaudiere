@@ -87,11 +87,17 @@ async fn store_comment(
     comment: &CommentSnapshot,
     writer: Option<bool>,
     old: bool,
+    created: bool,
 ) -> toasty::Result<()> {
     let known = Comment::filter_by_id(comment.id.clone())
         .first()
         .exec(db)
         .await?;
+    let body = known
+        .as_ref()
+        .filter(|_| created)
+        .map_or(&comment.body, |known| &known.body)
+        .clone();
     let now = Timestamp::now();
     let created_at = comment
         .created_at
@@ -107,7 +113,7 @@ async fn store_comment(
     Comment::upsert_by_id(comment.id.clone())
         .issue_id(issue.id())
         .author(comment.author.clone())
-        .body(comment.body.clone())
+        .body(body)
         .url(comment.url.clone())
         .writer(writer)
         .created_at(created_at)
@@ -205,6 +211,12 @@ pub async fn receive_ci(db: &Db, delivery_id: &str, ci: CiResult) -> toasty::Res
         .await?
         .into_iter()
         .find(|thread| thread.repo == repo);
+    let at = ci.at.unwrap_or_else(Timestamp::now);
+    let last = thread.as_ref().and_then(|thread| thread.ci_at);
+    if last.is_some_and(|last| last > at) {
+        tx.commit().await?;
+        return Ok(Receipt::Stored { read: false });
+    }
     if thread.is_none() {
         queue_rebases(&mut tx, &repo, None).await?;
     }
@@ -213,6 +225,7 @@ pub async fn receive_ci(db: &Db, delivery_id: &str, ci: CiResult) -> toasty::Res
             .update()
             .ci_sha(Some(ci.sha.clone()))
             .ci_passed(Some(ci.passed))
+            .ci_at(Some(at))
             .exec(&mut tx)
             .await?;
         let what = if ci.passed { "CI passed" } else { "CI failed" };
@@ -293,18 +306,19 @@ pub async fn receive(
                 .map(|_| true)
         });
     let comment_is_post = matches!(change, Change::Comment { .. });
-    let updated_at = match source {
-        Source::Delivery { .. } => Some(Timestamp::now()),
-        Source::Sync { .. } if comment_is_post => None,
-        Source::Sync { fetched, .. } => {
-            if known.is_some_and(|known| known.updated_at > fetched) {
-                tx.rollback().await?;
-                return Ok(Receipt::Stored { read: false });
-            }
-            Some(change.issue().updated_at.unwrap_or(fetched))
-        }
-    };
-    if let Some(updated_at) = updated_at {
+    let synced = matches!(source, Source::Sync { .. });
+    let updated_at = change.issue().updated_at.unwrap_or(match source {
+        Source::Delivery { .. } => Timestamp::now(),
+        Source::Sync { fetched, .. } => fetched,
+    });
+    let newer = known.filter(|known| known.updated_at > updated_at);
+    if synced && !comment_is_post && newer.is_some() {
+        tx.rollback().await?;
+        return Ok(Receipt::Stored { read: false });
+    }
+    let open_since = newer.as_ref().is_some_and(|newer| newer.open);
+    let closed_since = newer.as_ref().is_some_and(|newer| !newer.open);
+    if newer.is_none() && !(synced && comment_is_post) {
         store_issue(
             &mut tx,
             bot,
@@ -320,6 +334,7 @@ pub async fn receive(
         database::lock(&mut tx, thread.id).await?;
     }
     if matches!(change, Change::Issue { closed: true, .. })
+        && !open_since
         && merged.is_none()
         && let Some(thread) = thread_of(&mut tx, change.issue()).await?
         && !matches!(thread.state, ThreadState::Done | ThreadState::Cancelled)
@@ -342,8 +357,8 @@ pub async fn receive(
     if let Change::Comment {
         issue,
         comment,
+        created,
         deleted,
-        ..
     } = &change
     {
         if *deleted {
@@ -359,6 +374,7 @@ pub async fn receive(
                 comment,
                 poster.filter(|_| comment_is_post),
                 matches!(source, Source::Sync { first: true, .. }),
+                created.is_some(),
             )
             .await?;
         }
@@ -368,7 +384,7 @@ pub async fn receive(
         Target::Issue(_) => format!("post:{}", change.issue().id()),
         Target::Comment(id) => format!("post:{id}"),
     };
-    if let Some(incoming) = incoming.filter(|incoming| incoming.writer)
+    if let Some(incoming) = incoming.filter(|incoming| incoming.writer && !closed_since)
         && record_once(&mut tx, &post, "post").await?
     {
         let issue_id = change.issue().id();

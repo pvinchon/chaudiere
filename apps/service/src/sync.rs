@@ -12,7 +12,6 @@ use crate::{
 };
 
 const RETRY: Duration = Duration::from_secs(60);
-const OVERLAP: Duration = Duration::from_secs(60);
 
 fn snapshot(issue: &Issue) -> anyhow::Result<IssueSnapshot> {
     Ok(IssueSnapshot {
@@ -36,18 +35,15 @@ fn snapshot(issue: &Issue) -> anyhow::Result<IssueSnapshot> {
 
 impl Agents {
     pub async fn keep_synced(self) {
-        let mut starting = true;
         let mut list_after = Instant::now();
         loop {
-            if Instant::now() >= list_after && self.pool.relist.swap(false, Ordering::Relaxed) {
-                match self.list_repos(starting).await {
-                    Ok(()) => starting = false,
-                    Err(error) => {
-                        eprintln!("could not list the repos: {error:#}");
-                        self.pool.relist.store(true, Ordering::Relaxed);
-                        list_after = Instant::now() + RETRY;
-                    }
-                }
+            if Instant::now() >= list_after
+                && self.pool.relist.swap(false, Ordering::Relaxed)
+                && let Err(error) = self.list_repos().await
+            {
+                eprintln!("could not list the repos: {error:#}");
+                self.pool.relist.store(true, Ordering::Relaxed);
+                list_after = Instant::now() + RETRY;
             }
             if let Err(error) = self.sync_due().await {
                 eprintln!("syncing: {error:#}");
@@ -59,7 +55,7 @@ impl Agents {
         }
     }
 
-    async fn list_repos(&self, starting: bool) -> anyhow::Result<()> {
+    async fn list_repos(&self) -> anyhow::Result<()> {
         let mut db = self.db.clone();
         let known = Repo::all().exec(&mut db).await?;
         let listed: HashSet<String> = self
@@ -78,9 +74,6 @@ impl Agents {
         for name in &listed {
             database::add_repo(&mut db, name).await?;
         }
-        if starting {
-            Repo::all().update().catch_up(true).exec(&mut db).await?;
-        }
         Ok(())
     }
 
@@ -88,7 +81,7 @@ impl Agents {
         let mut db = self.db.clone();
         let mut due: Vec<Repo> = Repo::all().exec(&mut db).await?;
         due.retain(Repo::is_due);
-        due.sort_by_key(|repo| repo.synced_from.is_some());
+        due.sort_by_key(|repo| repo.synced_at.is_some());
         let instance = &self.pool.instance;
         for Repo { name, .. } in due {
             let until = Timestamp::now() + self.pool.lease;
@@ -96,12 +89,8 @@ impl Agents {
                 continue;
             }
             let repo = Repo::get_by_name(&mut db, &name).await?;
-            let started = Timestamp::now();
-            let full = repo.synced_from.is_none() || repo.resync;
-            match self.sync(&repo, full).await {
-                Ok(()) => {
-                    database::synced(&self.db, &name, instance, started - OVERLAP, full).await?
-                }
+            match self.sync(&repo).await {
+                Ok(()) => database::synced(&self.db, &name, instance).await?,
                 Err(error) => {
                     eprintln!("could not sync {name}: {error:#}");
                     let retry_at = Timestamp::now() + RETRY;
@@ -114,15 +103,14 @@ impl Agents {
         Ok(())
     }
 
-    async fn sync(&self, repo: &Repo, full: bool) -> anyhow::Result<()> {
+    async fn sync(&self, repo: &Repo) -> anyhow::Result<()> {
         let (owner, name) = repo.name.split_once('/').context("bad repo name")?;
         let on_host = codehost::Repo {
             owner: owner.to_owned(),
             name: name.to_owned(),
         };
-        let since = repo.synced_from.filter(|_| !full);
-        let first = repo.synced_from.is_none();
-        let mut history = self.code_host.history(&on_host, since).await?;
+        let first = repo.synced_at.is_none();
+        let mut history = self.code_host.history(&on_host).await?;
         let mut listed = HashSet::new();
         loop {
             let fetched = Timestamp::now();
@@ -141,10 +129,7 @@ impl Agents {
                     .await?;
             }
         }
-        if full {
-            self.forget_deleted(&on_host, &listed).await?;
-        }
-        Ok(())
+        self.forget_deleted(&on_host, &listed).await
     }
 
     async fn take_in(
