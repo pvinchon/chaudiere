@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Service } from "./service.ts";
+import { delivery as signed } from "./github-payloads.ts";
+import { type Service, WEBHOOK_SECRET } from "./service.ts";
 
 type Seed = { description?: string; private?: boolean };
 
@@ -158,8 +159,20 @@ export const failHistory = (service: Service, failing: boolean) => change(servic
 
 export const setPrivate = (service: Service, isPrivate: boolean) => change(service, "visibility", { ...acme, private: isPrivate });
 
-export const breakCall = (service: Service, call: "comment" | "open_pull" | "close", { about = "", landed = false } = {}) =>
+export const breakCall = (service: Service, call: "comment" | "open_pull" | "close" | "can_steer", { about = "", landed = false } = {}) =>
   change(service, "outage", { call, about, landed });
+
+type Missed = { status?: number; delivery?: string };
+
+export function missDelivery(service: Service, event: { event: string; payload: object }, { status = 502, delivery }: Missed = {}) {
+  return change(service, "deliveries", { ...signed(WEBHOOK_SECRET, event, delivery), at: new Date(), status });
+}
+
+type Attempt = { delivery: string; status: number; redelivery: boolean };
+
+export async function deliveries(service: Service): Promise<Attempt[]> {
+  return (await fetch(`${service.url}/_fake/deliveries`)).json();
+}
 
 export function failPushes(service: Service, times: number, message: string) {
   const remote = join(service.data, "fake-remotes", "acme", "app.git");

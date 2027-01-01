@@ -82,7 +82,7 @@ async fn settings(cx: &Cx) -> Result<impl View> {
                                 title=(repo.synced_at.map_or_else(String::new, clock))
                             >
                                 (shown)
-                                if repo.synced_from.is_none() {
+                                if repo.synced_at.is_none() {
                                     <span class="block text-xs">
                                         "Agents start on this repo once its first sync is done."
                                     </span>

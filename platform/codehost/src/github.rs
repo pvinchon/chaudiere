@@ -11,7 +11,7 @@ use octocrab::{
 use serde::Deserialize;
 
 use crate::{
-    Listed, Past, Posted, Pull, Repo, Target,
+    Attempt, Listed, Past, Posted, Pull, Repo, Target,
     github_webhook::{Comment, Issue, past_comment, past_issue},
 };
 
@@ -19,6 +19,27 @@ use crate::{
 pub struct GitHub {
     app: Arc<Octocrab>,
     app_sending_once: Arc<Octocrab>,
+}
+
+#[derive(Deserialize)]
+struct RawAttempt {
+    id: u64,
+    guid: String,
+    delivered_at: Timestamp,
+    redelivery: bool,
+    status_code: u16,
+}
+
+impl From<RawAttempt> for Attempt {
+    fn from(raw: RawAttempt) -> Self {
+        Attempt {
+            id: raw.id,
+            delivery: raw.guid,
+            at: raw.delivered_at,
+            status: raw.status_code,
+            redelivery: raw.redelivery,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -231,6 +252,33 @@ impl GitHub {
     pub async fn point_webhook_at(&self, url: &str) -> anyhow::Result<()> {
         let config = serde_json::json!({ "url": url });
         let _: serde_json::Value = self.app.patch("/app/hook/config", Some(&config)).await?;
+        Ok(())
+    }
+
+    pub async fn attempts(&self, since: Timestamp) -> anyhow::Result<Vec<Attempt>> {
+        let mut attempts = Vec::new();
+        let mut route = Some(format!("/app/hook/deliveries?per_page={PAGE_SIZE}"));
+        while let Some(next) = route {
+            let page: Page<RawAttempt> = self.app.get(next, None::<&()>).await?;
+            let reached = page
+                .items
+                .iter()
+                .any(|attempt| attempt.delivered_at < since);
+            attempts.extend(page.items.into_iter().map(Attempt::from));
+            route = page.next.filter(|_| !reached).map(|next| next.to_string());
+        }
+        attempts.retain(|attempt| attempt.at >= since);
+        Ok(attempts)
+    }
+
+    pub async fn redeliver(&self, attempt: u64) -> anyhow::Result<()> {
+        let _: serde_json::Value = self
+            .app
+            .post(
+                format!("/app/hook/deliveries/{attempt}/attempts"),
+                None::<&()>,
+            )
+            .await?;
         Ok(())
     }
 
@@ -570,17 +618,10 @@ impl GitHub {
         Ok(repos)
     }
 
-    pub async fn history(
-        &self,
-        repo: &Repo,
-        since: Option<Timestamp>,
-    ) -> anyhow::Result<GitHubHistory> {
-        let since = since.map_or_else(String::new, |since| {
-            format!("&since={}", since.strftime("%Y-%m-%dT%H:%M:%SZ"))
-        });
+    pub async fn history(&self, repo: &Repo) -> anyhow::Result<GitHubHistory> {
         let route = |list: &str| {
             format!(
-                "/repos/{}/{}/{list}sort=created&direction=asc&per_page={PAGE_SIZE}{since}",
+                "/repos/{}/{}/{list}sort=created&direction=asc&per_page={PAGE_SIZE}",
                 repo.owner, repo.name
             )
         };

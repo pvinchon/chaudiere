@@ -240,7 +240,6 @@ pub async fn settle_writer(
 
 pub async fn add_repo(db: &mut impl toasty::Executor, name: &str) -> toasty::Result<()> {
     Repo::upsert_by_name(name.to_owned())
-        .catch_up(false)
         .resync(false)
         .or_ignore()
         .exec(db)
@@ -268,22 +267,13 @@ pub async fn lease_sync(
     Ok(leased == 1)
 }
 
-pub async fn synced(
-    db: &Db,
-    repo: &str,
-    owner: &str,
-    from: jiff::Timestamp,
-    full: bool,
-) -> toasty::Result<()> {
+pub async fn synced(db: &Db, repo: &str, owner: &str) -> toasty::Result<()> {
     let mut db = db.clone();
     toasty::sql::statement(
-        "UPDATE repos SET synced_from = $1, synced_at = $2, error = NULL, catch_up = FALSE, \
-         resync = resync AND NOT $3, lease_owner = NULL, lease_until = NULL \
-         WHERE name = $4 AND lease_owner = $5",
+        "UPDATE repos SET synced_at = $1, error = NULL, resync = FALSE, \
+         lease_owner = NULL, lease_until = NULL WHERE name = $2 AND lease_owner = $3",
     )
-    .bind(from)
     .bind(jiff::Timestamp::now())
-    .bind(full)
     .bind(repo.to_owned())
     .bind(owner.to_owned())
     .exec(&mut db)

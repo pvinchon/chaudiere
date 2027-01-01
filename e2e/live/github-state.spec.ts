@@ -1,7 +1,8 @@
 import { expect, test } from "./fixtures.ts";
 import { commentOn, createRepo, deleteComment, deleteRepo, openIssue } from "./github.ts";
 import { repoName } from "./run.ts";
-import { liveService } from "./tunnel.ts";
+import { pointWebhookAt } from "./app.ts";
+import { liveService, sharedTunnel } from "./tunnel.ts";
 
 test("an issue and its comment opened on GitHub appear on the dashboard", async ({ page }) => {
   test.setTimeout(5 * 60_000);
@@ -47,9 +48,11 @@ test("history from before the bot, posts missed while it was down and deleted co
     await shows(first.service.url, before.id, 1);
     await first.service.kill("SIGTERM");
 
+    const { url } = await sharedTunnel();
+    await pointWebhookAt(`${url}/nowhere`);
     const missed = await commentOn(repo, issue.number, "Written while the bot was down");
     await deleteComment(repo, before.id);
-    const second = await liveService({}, first.service);
+    const second = await liveService({ DASHBOARD_URL: url, TIMING_REDELIVER_MS: "10000", TIMING_REDELIVER_REACH_SECONDS: "180" }, first.service);
     try {
       await shows(second.service.url, missed.id, 1);
       await expect(async () => {

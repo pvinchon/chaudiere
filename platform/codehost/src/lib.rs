@@ -12,7 +12,7 @@ pub use change::{
     mentions,
 };
 pub use description::with_section;
-pub use fake::{Fake, FakePull, Outage};
+pub use fake::{Fake, FakeDelivery, FakePull, Outage};
 pub use github::GitHub;
 pub use health::{Check, MISE_CONFIGS, checks};
 pub use tracker::Tracker;
@@ -39,6 +39,24 @@ pub struct Listed {
     pub description: String,
     pub language: Option<String>,
     pub pushed_at: Option<Timestamp>,
+}
+
+pub struct Attempt {
+    pub id: u64,
+    pub delivery: String,
+    pub at: Timestamp,
+    pub status: u16,
+    pub redelivery: bool,
+}
+
+impl Attempt {
+    pub fn arrived(&self) -> bool {
+        (200..400).contains(&self.status)
+    }
+
+    pub fn refused(&self) -> bool {
+        matches!(self.status, 400 | 401)
+    }
 }
 
 pub struct Posted {
@@ -89,12 +107,24 @@ impl CodeHost {
         }
     }
 
-    pub async fn history(&self, repo: &Repo, since: Option<Timestamp>) -> anyhow::Result<History> {
+    pub async fn attempts(&self, since: Timestamp) -> anyhow::Result<Vec<Attempt>> {
         match self {
-            CodeHost::GitHub(github) => Ok(History::GitHub(Box::new(
-                github.history(repo, since).await?,
-            ))),
-            CodeHost::Fake(fake) => Ok(History::Fake(Some(fake.history(repo, since)?))),
+            CodeHost::GitHub(github) => github.attempts(since).await,
+            CodeHost::Fake(fake) => Ok(fake.attempts(since)),
+        }
+    }
+
+    pub async fn redeliver(&self, attempt: u64) -> anyhow::Result<()> {
+        match self {
+            CodeHost::GitHub(github) => github.redeliver(attempt).await,
+            CodeHost::Fake(fake) => fake.redeliver(attempt).await,
+        }
+    }
+
+    pub async fn history(&self, repo: &Repo) -> anyhow::Result<History> {
+        match self {
+            CodeHost::GitHub(github) => Ok(History::GitHub(Box::new(github.history(repo).await?))),
+            CodeHost::Fake(fake) => Ok(History::Fake(Some(fake.history(repo)?))),
         }
     }
 

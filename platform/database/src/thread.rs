@@ -38,6 +38,8 @@ pub struct Thread {
 
     pub ci_passed: Option<bool>,
 
+    pub ci_at: Option<Timestamp>,
+
     pub summary: Option<String>,
 
     pub expired: Option<String>,

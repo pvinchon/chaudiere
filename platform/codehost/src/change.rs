@@ -64,6 +64,7 @@ pub struct CiResult {
     pub repo: Repo,
     pub branch: String,
     pub sha: String,
+    pub at: Option<Timestamp>,
     pub passed: bool,
 }
 

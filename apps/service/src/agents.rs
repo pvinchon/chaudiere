@@ -59,6 +59,8 @@ pub struct Pool {
     pub lease: Duration,
     pub poll: Duration,
     pub retry: Duration,
+    pub redeliver: Duration,
+    pub reach: Duration,
     pub busy: Mutex<HashMap<i64, tokio::task::AbortHandle>>,
     pub wake: Notify,
     pub relist: AtomicBool,
@@ -80,6 +82,8 @@ impl Pool {
             lease: Duration::from_secs(number("TIMING_WORK_LEASE_SECONDS", 600)),
             poll: Duration::from_millis(number("TIMING_WORK_POLL_MS", 1000)),
             retry: Duration::from_millis(number("TIMING_RETRY_MS", 60_000)),
+            redeliver: Duration::from_millis(number("TIMING_REDELIVER_MS", 300_000)),
+            reach: Duration::from_secs(number("TIMING_REDELIVER_REACH_SECONDS", 3 * 24 * 60 * 60)),
             busy: Mutex::default(),
             wake: Notify::new(),
             relist: AtomicBool::new(true),
@@ -326,7 +330,7 @@ impl Agents {
             .exec(&mut db)
             .await?
             .into_iter()
-            .filter(|repo| repo.synced_from.is_some())
+            .filter(|repo| repo.synced_at.is_some())
             .map(|repo| repo.name)
             .collect();
         let now = Timestamp::now();

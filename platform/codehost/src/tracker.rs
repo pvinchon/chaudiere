@@ -12,7 +12,7 @@ impl Tracker {
     pub async fn can_steer(&self, repo: &Repo, login: &str) -> anyhow::Result<bool> {
         match self {
             Tracker::GitHub(github) => github.can_write(repo, login).await,
-            Tracker::Fake(_) => Ok(false),
+            Tracker::Fake(fake) => fake.can_steer(login),
         }
     }
 
