@@ -1,7 +1,7 @@
 import { expect, test } from "../support/fixtures.ts";
 import { commits, files } from "../support/fake-host.ts";
 import { issueComment, issueOpened } from "../support/github-payloads.ts";
-import { botComments, issues, script, send, issue, waitForState, statusComments, summaries } from "../support/threads.ts";
+import { botComments, issues, script, send, issue, thread, waitForState, statusComments, summaries } from "../support/threads.ts";
 
 test("each build step is reviewed, and progress shows every verdict", async ({ page, service }) => {
   await send(service, issueOpened(1, "Add the feature", "@chaudiere-bot add the feature file"));
@@ -75,4 +75,17 @@ test("after the retry cap the bot asks the user, and their answer resumes the wo
 
   await send(service, issueComment(1, "Add the feature", 50, "Test the output, not the file."));
   await waitForState(page, service, 1, "waiting_on_user", "merge");
+});
+
+test("after the retry cap an admin can retry from the dashboard, with the attempts counted afresh", async ({ page, service }) => {
+  const no = { approved: false, reasons: "The tests miss the point." };
+  const steps = script({ test_reviewer: [no, no, no, no, no, { approved: true, reasons: "Now they do." }] });
+  await send(service, issueOpened(1, "Add the feature", `@chaudiere-bot add the feature file${steps}`));
+  await waitForState(page, service, 1, "waiting_on_user", "tester");
+
+  await thread(page, 1).getByRole("button", { name: "retry" }).click();
+  await waitForState(page, service, 1, "waiting_on_user", "merge");
+  await expect(issue(page, 1).locator('[data-step="tester"]')).toHaveCount(6);
+  await expect(thread(page, 1).getByRole("button", { name: "pause" })).toBeVisible();
+  await expect(thread(page, 1).getByRole("button", { name: "retry" })).toHaveCount(0);
 });

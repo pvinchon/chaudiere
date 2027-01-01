@@ -48,6 +48,14 @@ test("a failure that never passes crashes the thread after seven retries, with i
   await crashComment(page, service, "API Error: 529");
 });
 
+test("an admin can retry a thread that used up its retries, and it gets seven more", async ({ page, service }) => {
+  await open(service, { api_errors: { tester: Array(15).fill(529) } });
+  await waitForState(page, service, 1, "crashed", "tester");
+  await thread(page, 1).getByRole("button", { name: "retry" }).click();
+  await waitForState(page, service, 1, "waiting_on_user", "merge");
+  await expect(issue(page, 1).locator('[data-step="tester"]')).toHaveCount(16);
+});
+
 test("Claude's rate limit is retried, then counts as out of tokens", async ({ page, service }) => {
   await open(service, { api_errors: { tester: Array(20).fill(429) } });
   await waitForState(page, service, 1, "out_of_tokens", "tester");
