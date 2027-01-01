@@ -42,6 +42,12 @@ pub struct Thread {
 
     pub expired: Option<String>,
 
+    pub retries: i64,
+
+    pub retry_at: Option<Timestamp>,
+
+    pub kept: Option<String>,
+
     #[index]
     pub lease_owner: Option<String>,
 

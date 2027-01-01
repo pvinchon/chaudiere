@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -167,16 +167,31 @@ if (script.crash?.[agent]?.includes(turn)) {
   console.error("the fake agent crashed as scripted");
   process.exit(3);
 }
-if (script.out_of_tokens?.[agent]?.includes(turn)) {
-  console.log(JSON.stringify({ type: "result", is_error: true, result: "Claude AI usage limit reached", session_id: sessionId }));
-  process.exit(0);
-}
+const fail = (outcome) => {
+  writeSync(1, `${JSON.stringify({ type: "result", is_error: true, session_id: sessionId, ...outcome })}\n`);
+  process.exit(1);
+};
+const apiError = (status, result) => fail({ api_error_status: status, terminal_reason: "api_error", result });
+if (script.out_of_tokens?.[agent]?.includes(turn)) apiError(429, "Claude AI usage limit reached");
+const refused = script.api_errors?.[agent]?.[turn - 1];
+if (refused) apiError(refused, `API Error: ${refused}`);
 
 const answer = answers[agent]?.();
 if (!answer) {
   console.error(`the fake agent has no script for ${agent}`);
   process.exit(1);
 }
+const schema = JSON.parse(arg("--json-schema"));
+const fits = ({ type, enum: allowed, items }, value) => {
+  if (allowed) return allowed.includes(value);
+  if (type === "array") return Array.isArray(value) && value.every((item) => fits(items, item));
+  return typeof value === type;
+};
+const misfits = [
+  ...schema.required.filter((key) => !(key in answer)),
+  ...Object.keys(answer).filter((key) => !schema.properties[key] || !fits(schema.properties[key], answer[key])),
+];
+if (misfits.length) fail({ subtype: "error_max_structured_output_retries", errors: [`the answer does not fit its schema: ${misfits}`] });
 say("assistant", [{ type: "tool_use", id: "tool-1", name: "Bash", input: { command: "ls -la" } }]);
 const listing = Array.from({ length: 60 }, (_, line) => `line ${line + 1}`);
 listing.push(`token ${process.env.ANTHROPIC_API_KEY}`);

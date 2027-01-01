@@ -6,7 +6,7 @@ use std::{
 };
 
 use anyhow::{Context, bail};
-use codehost::{CodeHost, Repo, Tracker, mentions};
+use codehost::{CodeHost, Posted, Repo, Tracker, mentions};
 use database::{
     Comment, Db, Instance, Issue, IssueKind, RunEvent, Session, Step, Thread, ThreadState,
 };
@@ -20,11 +20,13 @@ mod cli;
 mod history;
 mod labels;
 mod others;
+mod retry;
 mod status;
 
 pub use cli::AgentCli;
 use cli::{Line, Run};
 pub use labels::state_label;
+use retry::{Keeper, Trouble, Troubled, network_failed, trouble};
 
 pub const INTERVIEWER: &str = "interviewer";
 pub const TESTER: &str = "tester";
@@ -56,6 +58,7 @@ pub struct Pool {
     pub workers: usize,
     pub lease: Duration,
     pub poll: Duration,
+    pub retry: Duration,
     pub busy: Mutex<HashMap<i64, tokio::task::AbortHandle>>,
     pub wake: Notify,
     pub relist: AtomicBool,
@@ -76,6 +79,7 @@ impl Pool {
             workers: number("WORKERS", 2) as usize,
             lease: Duration::from_secs(number("TIMING_WORK_LEASE_SECONDS", 600)),
             poll: Duration::from_millis(number("TIMING_WORK_POLL_MS", 1000)),
+            retry: Duration::from_millis(number("TIMING_RETRY_MS", 60_000)),
             busy: Mutex::default(),
             wake: Notify::new(),
             relist: AtomicBool::new(true),
@@ -120,15 +124,60 @@ enum InterviewAction {
     Wait,
 }
 
-const INTERVIEW_SCHEMA: &str = r#"{
-    "type": "object",
-    "properties": {
-        "action": { "enum": ["ask", "start", "wait"] },
-        "comment": { "type": "string" },
-        "plan": { "type": "array", "items": { "type": "string" } }
-    },
-    "required": ["action", "comment"]
-}"#;
+fn schema(agent: &str) -> &'static str {
+    match agent {
+        INTERVIEWER => {
+            r#"{
+                "type": "object",
+                "properties": {
+                    "action": { "enum": ["ask", "start", "wait"] },
+                    "comment": { "type": "string" },
+                    "plan": { "type": "array", "items": { "type": "string" } }
+                },
+                "required": ["action", "comment"]
+            }"#
+        }
+        TEST_REVIEWER | IMPLEMENTATION_REVIEWER => {
+            r#"{
+                "type": "object",
+                "properties": {
+                    "approved": { "type": "boolean" },
+                    "reasons": { "type": "string" }
+                },
+                "required": ["approved", "reasons"]
+            }"#
+        }
+        DESCRIBER => {
+            r#"{
+                "type": "object",
+                "properties": { "description": { "type": "string" } },
+                "required": ["description"]
+            }"#
+        }
+        PLANNER => {
+            r#"{
+                "type": "object",
+                "properties": {
+                    "done": { "type": "boolean" },
+                    "comment": { "type": "string" },
+                    "next": { "type": "string" }
+                },
+                "required": ["done", "comment"]
+            }"#
+        }
+        _ => {
+            r#"{
+                "type": "object",
+                "properties": {
+                    "done": { "type": "boolean" },
+                    "summary": { "type": "string", "description": "Required when done is true" },
+                    "problem": { "type": "string", "description": "Required when done is false" }
+                },
+                "required": ["done"]
+            }"#
+        }
+    }
+}
 
 #[derive(Deserialize)]
 struct Interview {
@@ -169,11 +218,9 @@ pub fn plan_of(thread: &Thread) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn parse<T: DeserializeOwned>(result: &str) -> anyhow::Result<T> {
-    let start = result.find('{').context("the agent gave no JSON")?;
-    let end = result.rfind('}').context("the agent gave no JSON")?;
-    serde_json::from_str(&result[start..=end])
-        .with_context(|| format!("the agent's answer was not what was asked for: {result}"))
+fn parse<T: DeserializeOwned>(answer: &str) -> anyhow::Result<T> {
+    serde_json::from_str(answer)
+        .with_context(|| format!("the agent's answer was not what was asked for: {answer}"))
 }
 
 #[derive(Deserialize)]
@@ -192,6 +239,7 @@ struct Work<'a> {
     comments: &'a [Comment],
     repo: Repo,
     path: Option<String>,
+    keeper: &'a Keeper,
 }
 
 fn heading(issue: &Issue) -> String {
@@ -288,7 +336,7 @@ impl Agents {
             .into_iter()
             .filter(|thread| ready.contains(&thread.repo))
             .filter(|thread| {
-                thread.state == ThreadState::Queued
+                (thread.state == ThreadState::Queued && thread.retry_at.is_none_or(|at| at <= now))
                     || (thread.state == ThreadState::Running
                         && thread.lease_until.is_none_or(|until| until < now))
             })
@@ -362,18 +410,23 @@ impl Agents {
 
     async fn drive(self, thread: i64) {
         loop {
-            let progressed = match self.step(thread).await {
+            let Ok(keeper) = self.keeper(thread).await else {
+                self.pool.busy.lock().await.remove(&thread);
+                return;
+            };
+            let progressed = match self.step(thread, &keeper).await {
                 Ok(progressed) => {
                     let mut db = self.db.clone();
                     let _ = Thread::filter_by_id(thread)
                         .update()
                         .expired(None)
+                        .retries(0)
                         .exec(&mut db)
                         .await;
                     progressed
                 }
                 Err(error) => {
-                    self.crash(thread, &self.pool.instance, error).await;
+                    self.failed(thread, error, &keeper).await;
                     false
                 }
             };
@@ -395,6 +448,17 @@ impl Agents {
         }
     }
 
+    async fn keeper(&self, thread: i64) -> anyhow::Result<Keeper> {
+        let mut db = self.db.clone();
+        let keeper = Keeper::of(&Thread::get_by_id(&mut db, thread).await?);
+        Thread::filter_by_id(thread)
+            .update()
+            .kept(None)
+            .exec(&mut db)
+            .await?;
+        Ok(keeper)
+    }
+
     pub async fn shut_down(&self) {
         if let Err(error) = database::release(&self.db, &self.pool.instance).await {
             eprintln!("releasing leases: {error:#}");
@@ -403,22 +467,17 @@ impl Agents {
 
     async fn crash(&self, thread: i64, owner: &str, error: anyhow::Error) {
         let mut db = self.db.clone();
-        let tokens = self.cli.out_of_tokens(&format!("{error:#}"));
+        let tokens = matches!(
+            trouble(&error),
+            Some(Trouble::OutOfTokens | Trouble::RateLimited)
+        );
         let (state, comment) = if tokens {
             (
                 ThreadState::OutOfTokens,
                 "I ran out of tokens, so I stopped here. An admin can retry this once tokens are available, and I will carry on where I stopped.".to_owned(),
             )
         } else {
-            let mut reason = format!("{error:#}");
-            if reason.len() > 300 {
-                let mut end = 300;
-                while !reason.is_char_boundary(end) {
-                    end -= 1;
-                }
-                reason.truncate(end);
-                reason.push_str("...");
-            }
+            let reason = shortened(&format!("{error:#}"));
             (
                 ThreadState::Crashed,
                 format!(
@@ -508,6 +567,21 @@ impl Agents {
         }
     }
 
+    async fn remember(&self, issue: &Issue, body: &str, posted: &Posted) -> anyhow::Result<()> {
+        let mut db = self.db.clone();
+        Comment::upsert_by_id(posted.id.clone())
+            .issue_id(issue.id.clone())
+            .author(self.bot_login())
+            .body(body.to_owned())
+            .url(posted.url.clone())
+            .writer(Some(true))
+            .created_at(Timestamp::now())
+            .stored_at(Timestamp::now())
+            .exec(&mut db)
+            .await?;
+        Ok(())
+    }
+
     pub async fn reply(&self, issue: &Issue, body: &str) -> anyhow::Result<String> {
         let repo = repo_of(&issue.repo)?;
         let number = issue.number as u64;
@@ -515,21 +589,11 @@ impl Agents {
             IssueKind::Issue => self.tracker.comment(&repo, number, body).await?,
             IssueKind::PullRequest => self.code_host.comment(&repo, number, body).await?,
         };
-        let mut db = self.db.clone();
-        Comment::upsert_by_id(posted.id.clone())
-            .issue_id(issue.id.clone())
-            .author(self.bot_login())
-            .body(body.to_owned())
-            .url(posted.url)
-            .writer(Some(true))
-            .created_at(Timestamp::now())
-            .stored_at(Timestamp::now())
-            .exec(&mut db)
-            .await?;
+        self.remember(issue, body, &posted).await?;
         Ok(posted.id)
     }
 
-    async fn step(&self, thread_id: i64) -> anyhow::Result<bool> {
+    async fn step(&self, thread_id: i64, keeper: &Keeper) -> anyhow::Result<bool> {
         let mut db = self.db.clone();
         let thread = Thread::get_by_id(&mut db, thread_id).await?;
         if thread.state != ThreadState::Running
@@ -591,7 +655,13 @@ impl Agents {
             comments: &comments,
             repo: repo_of(&thread.repo)?,
             path: None,
+            keeper,
         };
+        let ending = keeper.kept().ending.clone();
+        if let Some(ending) = ending {
+            self.finish(&context, ending).await?;
+            return Ok(true);
+        }
 
         match thread.stage.as_str() {
             INTERVIEWER => {
@@ -607,7 +677,7 @@ impl Agents {
                     });
                 let target = pull.as_ref().filter(|_| asked_on_pull).unwrap_or(&issue);
                 if !interview.comment.trim().is_empty() {
-                    self.reply(target, &interview.comment).await?;
+                    self.say(&context, target, &interview.comment).await?;
                 }
                 let waiting = if thread.pull.is_some() {
                     MERGE
@@ -692,6 +762,10 @@ impl Agents {
         agent: &str,
         extra: Option<String>,
     ) -> anyhow::Result<T> {
+        let answer = context.keeper.kept().answer.clone();
+        if let Some(answer) = answer {
+            return parse(&answer);
+        }
         let mut db = self.db.clone();
         let private =
             agent == INTERVIEWER && self.is_private(&repo_of(&context.issue.repo)?).await?;
@@ -703,7 +777,8 @@ impl Agents {
         let previous = Session::filter_by_id(key.clone())
             .first()
             .exec(&mut db)
-            .await?;
+            .await?
+            .filter(|_| !context.keeper.kept().lost);
         let bot = self.bot_login();
         let body = match &previous {
             Some(session) => {
@@ -714,7 +789,7 @@ impl Agents {
                     .map(|comment| written(&bot, comment))
                     .collect();
                 if new.is_empty() {
-                    "Carry on from where you stopped.".to_owned()
+                    "Carry on from where you stopped. Look at the files first: if you were interrupted, your last changes may be gone.".to_owned()
                 } else {
                     format!("New messages since your last turn:\n\n{}", new.join("\n\n"))
                 }
@@ -748,19 +823,20 @@ impl Agents {
             message.push_str("\n\n");
             message.push_str(&extra);
         }
-        let (answer, _) = self
-            .invoke(context, agent, &message, Some((key, previous)))
-            .await?;
-        Ok(answer)
+        let answer = self.invoke(context, agent, &message, key, previous).await?;
+        let parsed = parse(&answer)?;
+        context.keeper.kept().answer = Some(answer);
+        Ok(parsed)
     }
 
-    async fn invoke<T: DeserializeOwned>(
+    async fn invoke(
         &self,
         context: &Work<'_>,
         agent: &str,
         message: &str,
-        session: Option<(String, Option<Session>)>,
-    ) -> anyhow::Result<(T, String)> {
+        key: String,
+        previous: Option<Session>,
+    ) -> anyhow::Result<String> {
         let mut db = self.db.clone();
         let step = Step::create()
             .thread_id(context.thread.id)
@@ -769,7 +845,7 @@ impl Agents {
             .exec(&mut db)
             .await?;
         let outcome = self
-            .run_cli(context, step.id, agent, message, session)
+            .run_cli(context, step.id, agent, message, key, previous)
             .await;
         let (label, result) = match outcome {
             Ok(result) => ("ok".to_owned(), Ok(result)),
@@ -781,8 +857,7 @@ impl Agents {
             .finished_at(Some(Timestamp::now()))
             .exec(&mut db)
             .await?;
-        let result = result?;
-        Ok((parse(&result)?, result))
+        result
     }
 
     async fn run_cli(
@@ -791,7 +866,8 @@ impl Agents {
         step: i64,
         agent: &str,
         message: &str,
-        session: Option<(String, Option<Session>)>,
+        key: String,
+        previous: Option<Session>,
     ) -> anyhow::Result<String> {
         let prompt = prompt(&self.prompts, agent)?;
         let interviews = agent == INTERVIEWER;
@@ -808,8 +884,7 @@ impl Agents {
         }
         std::fs::create_dir_all(&home)?;
         std::fs::create_dir_all(&work)?;
-        let previous = session.as_ref().and_then(|(_, previous)| previous.as_ref());
-        if let Some(previous) = previous {
+        if let Some(previous) = &previous {
             let path = home.join(&previous.path);
             std::fs::create_dir_all(path.parent().context("session path has no folder")?)?;
             std::fs::write(path, &previous.transcript)?;
@@ -827,14 +902,16 @@ impl Agents {
             model: &prompt.model,
             prompt: &prompt.body,
             token: &context.thread.token,
-            resume: previous.map(|previous| previous.session_id.as_str()),
+            resume: previous
+                .as_ref()
+                .map(|previous| previous.session_id.as_str()),
             allows: if interviews {
                 &["repo-history", "other-repos"]
             } else {
                 &[]
             },
             reads: interviews.then_some(others.as_path()),
-            answers: interviews.then_some(INTERVIEW_SCHEMA),
+            answers: schema(agent),
             edits: matches!(
                 agent,
                 TESTER
@@ -891,38 +968,34 @@ impl Agents {
         if thread.state != ThreadState::Running || thread.token != context.thread.token {
             bail!("the thread was stopped while the agent ran");
         }
-        if !status.success() {
+        let Some(output) = result else {
             bail!(
-                "the agent exited with {status}: {}",
+                "the agent exited with {status} and no result: {}",
                 errors.await.unwrap_or_default()
             );
-        }
-        let output = result.context("the agent printed no result")?;
-        if let Some((key, _)) = session {
-            let file = self
-                .cli
-                .session(&home, &output.session_id)
-                .context("the agent left no session")?;
-            let mut db = self.db.clone();
+        };
+        let failure = self.cli.failure(&output);
+        if let Some(file) = self.cli.session(&home, &output.session_id) {
+            let read_until = context
+                .comments
+                .iter()
+                .map(|comment| comment.stored_at)
+                .max()
+                .unwrap_or(Timestamp::UNIX_EPOCH);
             Session::upsert_by_id(key)
                 .session_id(output.session_id.clone())
                 .path(file.strip_prefix(&home)?.to_string_lossy().into_owned())
                 .transcript(std::fs::read_to_string(&file)?)
-                .updated_at(
-                    context
-                        .comments
-                        .iter()
-                        .map(|comment| comment.stored_at)
-                        .max()
-                        .unwrap_or(Timestamp::UNIX_EPOCH),
-                )
+                .updated_at(read_until)
                 .exec(&mut db)
                 .await?;
+        } else if failure.is_none() {
+            bail!("the agent left no session");
         }
-        if output.is_error {
-            bail!("the agent failed: {}", output.result);
+        match failure {
+            Some(failure) => Err(failure),
+            None => Ok(output.result),
         }
-        Ok(output.result)
     }
 }
 
@@ -934,10 +1007,13 @@ async fn run(dir: &Path, program: &str, args: &[&str]) -> anyhow::Result<String>
         .output()
         .await?;
     if !output.status.success() {
-        bail!(
-            "{program} failed: {}",
-            redact(&String::from_utf8_lossy(&output.stderr))
-        );
+        let stderr = redact(&String::from_utf8_lossy(&output.stderr));
+        let reason = format!("{program} failed: {stderr}");
+        if network_failed(&stderr) {
+            let trouble = Trouble::Temporary;
+            return Err(Troubled { trouble, reason }.into());
+        }
+        bail!(reason);
     }
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
@@ -961,6 +1037,13 @@ fn redact(text: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+fn shortened(reason: &str) -> String {
+    if reason.len() <= 300 {
+        return reason.to_owned();
+    }
+    format!("{}...", &reason[..reason.floor_char_boundary(300)])
 }
 
 pub fn repo_of(full_name: &str) -> anyhow::Result<Repo> {

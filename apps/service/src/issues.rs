@@ -191,7 +191,7 @@ fn checks(row: &Row<'_>) -> &'static str {
 async fn actions(cx: &Cx, thread: &Thread) -> Result<impl View> {
     Ok(view! {
         <span class="inline-flex gap-2 text-xs">
-            for action in crate::admin::actions(thread.state) {
+            for action in crate::admin::actions(thread) {
                 <form method="post" action=(format!("/threads/{}/{action}", thread.id))>
                     <button class="text-[#6b7280] underline hover:text-[#0066ff]">
                         (action)

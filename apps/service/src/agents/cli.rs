@@ -10,6 +10,8 @@ use tokio::{
     process::{Child, Command},
 };
 
+use super::retry::{Trouble, Troubled};
+
 #[derive(Clone)]
 pub enum AgentCli {
     Claude { command: String, proxy_url: String },
@@ -22,16 +24,21 @@ pub struct Run<'a> {
     pub resume: Option<&'a str>,
     pub allows: &'a [&'a str],
     pub reads: Option<&'a Path>,
-    pub answers: Option<&'a str>,
+    pub answers: &'a str,
     pub edits: bool,
 }
 
 #[derive(Deserialize)]
 pub struct Output {
+    #[serde(default)]
     pub result: String,
     pub session_id: String,
     #[serde(default)]
-    pub is_error: bool,
+    is_error: bool,
+    #[serde(default)]
+    errors: Vec<String>,
+    api_error_status: Option<u16>,
+    terminal_reason: Option<String>,
 }
 
 pub type Event = (&'static str, Option<String>, String);
@@ -69,9 +76,7 @@ impl AgentCli {
                 if let Some(folder) = run.reads {
                     command.arg("--add-dir").arg(folder);
                 }
-                if let Some(schema) = run.answers {
-                    command.args(["--json-schema", schema]);
-                }
+                command.args(["--json-schema", run.answers]);
                 if run.edits {
                     command.args(["--permission-mode", "bypassPermissions"]);
                 }
@@ -115,19 +120,41 @@ impl AgentCli {
         }
     }
 
-    pub fn out_of_tokens(&self, error: &str) -> bool {
+    pub fn failure(&self, output: &Output) -> Option<anyhow::Error> {
         match self {
             AgentCli::Claude { .. } => {
-                let error = error.to_lowercase();
-                [
+                if !output.is_error {
+                    return None;
+                }
+                let reason = if output.result.is_empty() {
+                    output.errors.join("; ")
+                } else {
+                    output.result.clone()
+                };
+                let said = reason.to_lowercase();
+                let used_up = [
                     "usage limit",
+                    "hit your",
                     "credit balance",
-                    "rate limit",
-                    "rate_limit",
+                    "out of extra usage",
+                    "out of usage credits",
                     "quota",
                 ]
                 .iter()
-                .any(|sign| error.contains(sign))
+                .any(|sign| said.contains(sign));
+                let unreachable = output.terminal_reason.as_deref() == Some("api_error");
+                let trouble = match output.api_error_status {
+                    _ if used_up => Some(Trouble::OutOfTokens),
+                    Some(429) => Some(Trouble::RateLimited),
+                    Some(408 | 500..) => Some(Trouble::Temporary),
+                    None if unreachable => Some(Trouble::Temporary),
+                    _ => None,
+                };
+                let reason = format!("the agent failed: {reason}");
+                Some(match trouble {
+                    Some(trouble) => Troubled { trouble, reason }.into(),
+                    None => anyhow::Error::msg(reason),
+                })
             }
         }
     }
@@ -179,4 +206,65 @@ fn claude_events(event: &serde_json::Value) -> Vec<Event> {
             },
         )
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AgentCli, Line, Trouble};
+    use crate::agents::retry::trouble;
+
+    fn failure(result: &str) -> Option<anyhow::Error> {
+        let cli = AgentCli::Claude {
+            command: String::new(),
+            proxy_url: String::new(),
+        };
+        let line = format!(r#"{{"type": "result", "session_id": "one", {result}}}"#);
+        match cli.read(&line).unwrap() {
+            Line::Output(output) => cli.failure(&output),
+            Line::Events(_) => panic!("not a result"),
+        }
+    }
+
+    #[test]
+    fn claude_says_which_failures_may_pass() {
+        for (result, expected) in [
+            (
+                r#""is_error": true, "api_error_status": 529, "terminal_reason": "api_error", "result": "API Error: 529 Overloaded.""#,
+                Some(Trouble::Temporary),
+            ),
+            (
+                r#""is_error": true, "api_error_status": null, "terminal_reason": "api_error", "result": "API Error: Connection dropped (ECONNRESET).""#,
+                Some(Trouble::Temporary),
+            ),
+            (
+                r#""is_error": true, "api_error_status": 429, "terminal_reason": "api_error", "result": "API Error: Request rejected (429)""#,
+                Some(Trouble::RateLimited),
+            ),
+            (
+                r#""is_error": true, "api_error_status": 429, "terminal_reason": "api_error", "result": "You've hit your session limit""#,
+                Some(Trouble::OutOfTokens),
+            ),
+            (
+                r#""is_error": true, "api_error_status": 400, "terminal_reason": "api_error", "result": "Credit balance is too low""#,
+                Some(Trouble::OutOfTokens),
+            ),
+            (
+                r#""is_error": true, "api_error_status": 401, "terminal_reason": "api_error", "result": "Invalid API key""#,
+                None,
+            ),
+        ] {
+            assert_eq!(trouble(&failure(result).unwrap()), expected, "{result}");
+        }
+    }
+
+    #[test]
+    fn an_answer_that_never_fits_its_schema_says_why() {
+        let error = failure(
+            r#""is_error": true, "subtype": "error_max_structured_output_retries", "errors": ["no valid output"]"#,
+        )
+        .unwrap();
+        assert_eq!(error.to_string(), "the agent failed: no valid output");
+        assert_eq!(trouble(&error), None);
+        assert!(failure(r#""is_error": false, "result": "{}""#).is_none());
+    }
 }

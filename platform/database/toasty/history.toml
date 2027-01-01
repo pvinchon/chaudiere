@@ -109,3 +109,8 @@ snapshot_name = "0020_snapshot.toml"
 id = 6772209159036186472
 name = "0021_merged_pull_requests.sql"
 snapshot_name = "0021_snapshot.toml"
+
+[[migrations]]
+id = 7661540228601845376
+name = "0022_retries.sql"
+snapshot_name = "0022_snapshot.toml"

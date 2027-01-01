@@ -78,8 +78,9 @@ pub async fn claim(
     let mut db = db.clone();
     let now = jiff::Timestamp::now();
     let claimed = toasty::sql::statement(
-        "UPDATE threads SET state = 'running', lease_owner = $1, lease_until = $2, token = $3, updated_at = $4 \
-         WHERE id = $5 AND (state = 'queued' OR (state = 'running' AND (lease_until IS NULL OR lease_until < $4)))",
+        "UPDATE threads SET state = 'running', lease_owner = $1, lease_until = $2, token = $3, updated_at = $4, \
+         error = NULL, retry_at = NULL \
+         WHERE id = $5 AND ((state = 'queued' AND (retry_at IS NULL OR retry_at <= $4)) OR (state = 'running' AND (lease_until IS NULL OR lease_until < $4)))",
     )
     .bind(owner.to_owned())
     .bind(until)
@@ -100,7 +101,8 @@ pub async fn crash(
 ) -> toasty::Result<bool> {
     let mut db = db.clone();
     let crashed = toasty::sql::statement(
-        "UPDATE threads SET state = $1::text::thread_state, expired = NULL, error = $2, updated_at = $3 \
+        "UPDATE threads SET state = $1::text::thread_state, expired = NULL, error = $2, updated_at = $3, \
+         retries = 0, kept = NULL \
          WHERE id = $4 AND state = 'running' AND lease_owner = $5",
     )
     .bind(state.name().to_owned())
@@ -111,6 +113,31 @@ pub async fn crash(
     .exec(&mut db)
     .await?;
     Ok(crashed == 1)
+}
+
+pub async fn retry(
+    db: &Db,
+    thread: i64,
+    owner: &str,
+    at: jiff::Timestamp,
+    error: &str,
+    kept: &str,
+) -> toasty::Result<bool> {
+    let mut db = db.clone();
+    let queued = toasty::sql::statement(
+        "UPDATE threads SET state = 'queued', retries = retries + 1, retry_at = $1, error = $2, kept = $3, \
+         expired = NULL, lease_owner = NULL, lease_until = NULL, updated_at = $4 \
+         WHERE id = $5 AND state = 'running' AND lease_owner = $6",
+    )
+    .bind(at)
+    .bind(error.to_owned())
+    .bind(kept.to_owned())
+    .bind(jiff::Timestamp::now())
+    .bind(thread)
+    .bind(owner.to_owned())
+    .exec(&mut db)
+    .await?;
+    Ok(queued == 1)
 }
 
 pub async fn heartbeat(db: &Db, token: &str, until: jiff::Timestamp) -> toasty::Result<bool> {

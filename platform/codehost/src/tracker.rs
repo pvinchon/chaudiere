@@ -1,3 +1,5 @@
+use jiff::Timestamp;
+
 use crate::{Fake, GitHub, Posted, Repo, Target};
 
 #[derive(Clone)]
@@ -17,7 +19,20 @@ impl Tracker {
     pub async fn comment(&self, repo: &Repo, number: u64, body: &str) -> anyhow::Result<Posted> {
         match self {
             Tracker::GitHub(github) => github.comment(repo, number, body).await,
-            Tracker::Fake(fake) => Ok(fake.comment(repo, number, body)),
+            Tracker::Fake(fake) => fake.comment(repo, number, body),
+        }
+    }
+
+    pub async fn find_comment(
+        &self,
+        repo: &Repo,
+        number: u64,
+        body: &str,
+        since: Timestamp,
+    ) -> anyhow::Result<Option<Posted>> {
+        match self {
+            Tracker::GitHub(github) => github.find_comment(repo, number, body, since).await,
+            Tracker::Fake(fake) => Ok(fake.find_comment(repo, number, body, since)),
         }
     }
 
@@ -57,10 +72,7 @@ impl Tracker {
     pub async fn close(&self, repo: &Repo, number: u64) -> anyhow::Result<()> {
         match self {
             Tracker::GitHub(github) => github.close_issue(repo, number).await,
-            Tracker::Fake(fake) => {
-                fake.close_issue(repo, number);
-                Ok(())
-            }
+            Tracker::Fake(fake) => fake.close_issue(repo, number),
         }
     }
 }
