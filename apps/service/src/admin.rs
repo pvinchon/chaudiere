@@ -9,10 +9,18 @@ use topcoat::{
     },
 };
 
-use crate::{agents::Agents, sign_in::Session};
+use crate::{
+    agents::{Agents, INTERVIEWER, MERGE},
+    sign_in::Session,
+};
 
 fn waits_to_retry(thread: &Thread) -> bool {
     thread.state == ThreadState::Queued && thread.retry_at.is_some()
+}
+
+fn gave_up(thread: &Thread) -> bool {
+    thread.state == ThreadState::WaitingOnUser
+        && ![INTERVIEWER, MERGE].contains(&thread.stage.as_str())
 }
 
 pub fn actions(thread: &Thread) -> Vec<&'static str> {
@@ -32,6 +40,7 @@ pub fn actions(thread: &Thread) -> Vec<&'static str> {
             | ThreadState::OutOfTokens
             | ThreadState::Cancelled
     ) || waits_to_retry(thread)
+        || gave_up(thread)
     {
         actions.push("retry");
     }
