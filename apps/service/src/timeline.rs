@@ -624,7 +624,7 @@ async fn timeline(cx: &Cx) -> Result<impl View> {
                     </div>
                 </div>
                 <div class="flex gap-2" data-admin=(thread.id)>
-                    for action in crate::admin::actions(thread.state) {
+                    for action in crate::admin::actions(&thread) {
                         <form
                             method="post"
                             action=(format!("/threads/{id}/{action}?back=thread"))

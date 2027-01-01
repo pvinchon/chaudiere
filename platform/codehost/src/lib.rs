@@ -5,16 +5,18 @@ mod github;
 pub mod github_webhook;
 mod health;
 mod tracker;
+mod trouble;
 
 pub use change::{
     Change, CiResult, CommentSnapshot, IssueKind, IssueSnapshot, Merged, Past, Post, Target,
     mentions,
 };
 pub use description::with_section;
-pub use fake::{Fake, FakePull};
+pub use fake::{Fake, FakePull, Outage};
 pub use github::GitHub;
 pub use health::{Check, MISE_CONFIGS, checks};
 pub use tracker::Tracker;
+pub use trouble::may_pass;
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -113,7 +115,20 @@ impl CodeHost {
     pub async fn comment(&self, repo: &Repo, number: u64, body: &str) -> anyhow::Result<Posted> {
         match self {
             CodeHost::GitHub(github) => github.comment(repo, number, body).await,
-            CodeHost::Fake(fake) => Ok(fake.comment(repo, number, body)),
+            CodeHost::Fake(fake) => fake.comment(repo, number, body),
+        }
+    }
+
+    pub async fn find_comment(
+        &self,
+        repo: &Repo,
+        number: u64,
+        body: &str,
+        since: Timestamp,
+    ) -> anyhow::Result<Option<Posted>> {
+        match self {
+            CodeHost::GitHub(github) => github.find_comment(repo, number, body, since).await,
+            CodeHost::Fake(fake) => Ok(fake.find_comment(repo, number, body, since)),
         }
     }
 
@@ -153,7 +168,7 @@ impl CodeHost {
     ) -> anyhow::Result<Pull> {
         match self {
             CodeHost::GitHub(github) => github.open_pull(repo, head, base, title, body).await,
-            CodeHost::Fake(fake) => Ok(fake.open_pull(repo, head, base, title, body, true)),
+            CodeHost::Fake(fake) => fake.open_draft(repo, head, base, title, body),
         }
     }
 

@@ -332,6 +332,9 @@ pub async fn receive(
                 "Cancelled because #{} was closed.",
                 change.issue().number
             )))
+            .retry_at(None)
+            .retries(0)
+            .kept(None)
             .updated_at(Timestamp::now())
             .exec(&mut tx)
             .await?;
@@ -380,6 +383,7 @@ pub async fn receive(
                     .stage(agents::INTERVIEWER)
                     .attempts(0)
                     .part(0)
+                    .retries(0)
                     .token(agents::token())
                     .created_at(now)
                     .updated_at(now)
@@ -423,6 +427,9 @@ pub async fn receive(
             let on_their_pull = thread.issue_id == format!("{repo}#{}", merged.number);
             let update = Thread::filter_by_id(thread.id)
                 .update()
+                .retry_at(None)
+                .retries(0)
+                .kept(None)
                 .updated_at(Timestamp::now());
             if on_their_pull {
                 update.state(ThreadState::Done).exec(&mut tx).await?;

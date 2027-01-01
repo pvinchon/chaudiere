@@ -3,7 +3,11 @@ use std::{collections::VecDeque, sync::Arc};
 
 use jiff::Timestamp;
 use jsonwebtoken::EncodingKey;
-use octocrab::{Octocrab, Page, models::AppId};
+use octocrab::{
+    Octocrab, Page,
+    models::{AppId, InstallationId},
+    service::middleware::retry::RetryConfig,
+};
 use serde::Deserialize;
 
 use crate::{
@@ -14,6 +18,7 @@ use crate::{
 #[derive(Clone)]
 pub struct GitHub {
     app: Arc<Octocrab>,
+    app_sending_once: Arc<Octocrab>,
 }
 
 #[derive(Deserialize)]
@@ -67,6 +72,16 @@ struct Tree {
 struct Created {
     id: u64,
     html_url: String,
+    body: Option<String>,
+}
+
+impl From<Created> for Posted {
+    fn from(created: Created) -> Self {
+        Posted {
+            id: format!("github:{}", created.id),
+            url: created.html_url,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -126,6 +141,16 @@ const EMPTY_REPOSITORY: u16 = 409;
 
 fn is_missing(error: &octocrab::Error) -> bool {
     matches!(error, octocrab::Error::GitHub { source, .. } if source.status_code.as_u16() == 404)
+}
+
+fn is_already_open(error: &octocrab::Error) -> bool {
+    matches!(error, octocrab::Error::GitHub { source, .. }
+    if source.status_code.as_u16() == 422
+        && source.errors.iter().flatten().any(|error| {
+            error["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("already exists"))
+        }))
 }
 
 fn is_suspended(error: &octocrab::Error) -> bool {
@@ -190,8 +215,17 @@ impl GitHubHistory {
 impl GitHub {
     pub fn new(app_id: u64, private_key: &str) -> anyhow::Result<Self> {
         let key = EncodingKey::from_rsa_pem(private_key.as_bytes())?;
-        let app = Octocrab::builder().app(AppId(app_id), key).build()?;
-        Ok(Self { app: Arc::new(app) })
+        let app = Octocrab::builder()
+            .app(AppId(app_id), key.clone())
+            .build()?;
+        let app_sending_once = Octocrab::builder()
+            .app(AppId(app_id), key)
+            .add_retry_config(RetryConfig::None)
+            .build()?;
+        Ok(Self {
+            app: Arc::new(app),
+            app_sending_once: Arc::new(app_sending_once),
+        })
     }
 
     pub async fn point_webhook_at(&self, url: &str) -> anyhow::Result<()> {
@@ -208,17 +242,22 @@ impl GitHub {
             .collect()
     }
 
-    async fn installation_for(&self, repo: &Repo) -> anyhow::Result<Octocrab> {
+    async fn installation_id(&self, repo: &Repo) -> anyhow::Result<InstallationId> {
         let installation = self
             .app
             .apps()
             .get_repository_installation(&repo.owner, &repo.name)
             .await?;
-        Ok(self.app.installation(installation.id)?)
+        Ok(installation.id)
+    }
+
+    async fn installation_for(&self, repo: &Repo) -> anyhow::Result<Octocrab> {
+        Ok(self.app.installation(self.installation_id(repo).await?)?)
     }
 
     pub async fn comment(&self, repo: &Repo, number: u64, body: &str) -> anyhow::Result<Posted> {
-        let client = self.installation_for(repo).await?;
+        let installation = self.installation_id(repo).await?;
+        let client = self.app_sending_once.installation(installation)?;
         let route = format!(
             "/repos/{}/{}/issues/{number}/comments",
             repo.owner, repo.name
@@ -226,10 +265,31 @@ impl GitHub {
         let created: Created = client
             .post(route, Some(&serde_json::json!({ "body": body })))
             .await?;
-        Ok(Posted {
-            id: format!("github:{}", created.id),
-            url: created.html_url,
-        })
+        Ok(created.into())
+    }
+
+    pub async fn find_comment(
+        &self,
+        repo: &Repo,
+        number: u64,
+        body: &str,
+        since: Timestamp,
+    ) -> anyhow::Result<Option<Posted>> {
+        let client = self.installation_for(repo).await?;
+        let route = format!(
+            "/repos/{}/{}/issues/{number}/comments?per_page={PAGE_SIZE}&since={}",
+            repo.owner,
+            repo.name,
+            since.strftime("%Y-%m-%dT%H:%M:%SZ")
+        );
+        let recent: Vec<Created> = client.get(route, None::<&()>).await?;
+        Ok(recent
+            .into_iter()
+            .find(|comment| {
+                let posted = comment.body.as_deref().unwrap_or_default();
+                posted.trim().lines().eq(body.trim().lines())
+            })
+            .map(Posted::from))
     }
 
     pub async fn can_write(&self, repo: &Repo, login: &str) -> anyhow::Result<bool> {
@@ -278,6 +338,15 @@ impl GitHub {
                 if source.status_code.as_u16() == 422 && source.message.contains("raft") =>
             {
                 client.post(route, Some(&pull)).await?
+            }
+            Err(error) if is_already_open(&error) => {
+                let open: Vec<OpenedPull> = client
+                    .get(
+                        format!("{route}?state=open&head={}:{head}", repo.owner),
+                        None::<&()>,
+                    )
+                    .await?;
+                open.into_iter().next().ok_or(error)?
             }
             opened => opened?,
         };

@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Service } from "./service.ts";
 
@@ -156,3 +157,13 @@ export const deleteComment = (service: Service, id: number) => change(service, "
 export const failHistory = (service: Service, failing: boolean) => change(service, "fail-history", { failing });
 
 export const setPrivate = (service: Service, isPrivate: boolean) => change(service, "visibility", { ...acme, private: isPrivate });
+
+export const breakCall = (service: Service, call: "comment" | "open_pull" | "close", { about = "", landed = false } = {}) =>
+  change(service, "outage", { call, about, landed });
+
+export function failPushes(service: Service, times: number, message: string) {
+  const remote = join(service.data, "fake-remotes", "acme", "app.git");
+  const hook = `#!/bin/sh\n[ -f left-${times} ] && exit 0\nn=1\nwhile [ -f left-$n ]; do n=$((n + 1)); done\ntouch left-$n\necho "${message}" >&2\nexit 1\n`;
+  mkdirSync(join(remote, "hooks"), { recursive: true });
+  writeFileSync(join(remote, "hooks", "pre-receive"), hook, { mode: 0o755 });
+}

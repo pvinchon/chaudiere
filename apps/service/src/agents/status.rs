@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use database::{Comment, Issue, IssueKind, Status, Thread, ThreadState};
 use jiff::Timestamp;
 
-use super::{Agents, labels::state_label, repo_of};
+use super::{Agents, labels::state_label, repo_of, retry::RETRIES, shortened};
 
 fn waiting_on(label: &str, page: &str) -> Option<String> {
     Some(match label {
@@ -28,7 +28,17 @@ fn body(prefix: &str, dashboard: &str, thread: &Thread, now: Timestamp) -> Strin
         body.push_str(&format!("\n- Step: {}", thread.stage));
     }
     let page = format!("{dashboard}/threads/{}", thread.id);
-    if let Some(waiting) = label.and_then(|label| waiting_on(label, &page)) {
+    if let Some(at) = thread.retry_at
+        && thread.state == ThreadState::Queued
+    {
+        let reason = thread.error.as_deref().unwrap_or_default();
+        body.push_str(&format!(
+            "\n- Waiting on: another try at {} ({} of {RETRIES}), because {}",
+            at.strftime("%H:%M UTC"),
+            thread.retries,
+            shortened(reason.lines().next().unwrap_or_default())
+        ));
+    } else if let Some(waiting) = label.and_then(|label| waiting_on(label, &page)) {
         body.push_str(&format!("\n- Waiting on: {waiting}"));
     }
     if let Some(error) = &thread.error

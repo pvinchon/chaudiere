@@ -11,7 +11,12 @@ use topcoat::{
 
 use crate::{agents::Agents, sign_in::Session};
 
-pub fn actions(state: ThreadState) -> Vec<&'static str> {
+fn waits_to_retry(thread: &Thread) -> bool {
+    thread.state == ThreadState::Queued && thread.retry_at.is_some()
+}
+
+pub fn actions(thread: &Thread) -> Vec<&'static str> {
+    let state = thread.state;
     let mut actions = Vec::new();
     if matches!(
         state,
@@ -26,7 +31,8 @@ pub fn actions(state: ThreadState) -> Vec<&'static str> {
             | ThreadState::Blocked
             | ThreadState::OutOfTokens
             | ThreadState::Cancelled
-    ) {
+    ) || waits_to_retry(thread)
+    {
         actions.push("retry");
     }
     if !matches!(state, ThreadState::Done | ThreadState::Cancelled) {
@@ -56,7 +62,7 @@ async fn act(cx: &Cx) -> Result<()> {
     let agents = context::<Agents>(cx);
     let mut db = agents.db.clone();
     let thread = Thread::get_by_id(&mut db, id).await?;
-    if !actions(thread.state).contains(&action) {
+    if !actions(&thread).contains(&action) {
         return Err(see_other(&back).into());
     }
     let (state, comment) = match action {
@@ -72,13 +78,18 @@ async fn act(cx: &Cx) -> Result<()> {
     };
     let update = Thread::filter_by_id(id)
         .update()
-        .state(state)
+        .retry_at(None)
+        .retries(0)
         .updated_at(Timestamp::now());
-    if action == "retry" {
-        update.error(None).attempts(0).exec(&mut db).await?;
-    } else {
-        update.exec(&mut db).await?;
-    }
+    match action {
+        "retry" if waits_to_retry(&thread) => update.error(None).exec(&mut db).await?,
+        "retry" => {
+            let update = update.state(state).error(None).attempts(0);
+            update.exec(&mut db).await?
+        }
+        "kill" => update.state(state).kept(None).exec(&mut db).await?,
+        _ => update.state(state).exec(&mut db).await?,
+    };
     database::record(
         &mut db,
         thread.id,

@@ -10,7 +10,7 @@ use serde::Deserialize;
 
 use super::{
     Agents, Built, CI_FIXER, DESCRIBER, Decision, IMPLEMENTATION_REVIEWER, IMPLEMENTER, MERGE,
-    PLANNER, REBASER, TEST_REVIEWER, TESTER, Work, plan_of, repo_of, run,
+    PLANNER, REBASER, TEST_REVIEWER, TESTER, Work, plan_of, repo_of, retry::Ending, run,
 };
 
 const DIFF_LIMIT: usize = 60_000;
@@ -21,6 +21,7 @@ struct Checkout {
     base: String,
     branch: String,
     missing: Vec<codehost::Check>,
+    finished: bool,
 }
 
 #[derive(Deserialize)]
@@ -128,6 +129,29 @@ impl Agents {
         Ok(())
     }
 
+    async fn finished_work(&self, context: &Work<'_>, work: &Path, remote: &str) -> Option<String> {
+        let (before, head) = {
+            let kept = context.keeper.kept();
+            (kept.before.clone()?, kept.head.clone()?)
+        };
+        if !self.verify(work, &format!("{head}^{{commit}}")).await {
+            return None;
+        }
+        match self
+            .git(work, &["rev-parse", "-q", "--verify", remote])
+            .await
+        {
+            Ok(now) if now != before => self.ancestor(work, &head, &now).await.then_some(now),
+            _ => Some(head),
+        }
+    }
+
+    fn keep_work(&self, context: &Work<'_>, before: &str, head: String) {
+        let mut kept = context.keeper.kept();
+        kept.before = Some(before.to_owned());
+        kept.head = Some(head);
+    }
+
     async fn checkout(&self, context: &Work<'_>) -> anyhow::Result<Checkout> {
         let (work, url) = self.fetch(context).await?;
         let base = self.code_host.default_branch(&context.repo).await?;
@@ -152,7 +176,19 @@ impl Agents {
         .await?;
         let local = format!("refs/heads/{branch}");
         let remote = format!("refs/remotes/origin/{branch}");
-        let start = if self.verify(&work, &remote).await {
+        let done = self.finished_work(context, &work, &remote).await;
+        let finished = done.is_some();
+        let commits = matches!(
+            context.thread.stage.as_str(),
+            TESTER | IMPLEMENTER | CI_FIXER | REBASER
+        );
+        if commits && !finished {
+            let mut kept = context.keeper.kept();
+            kept.lost = kept.answer.take().is_some();
+        }
+        let start = if let Some(done) = done {
+            done
+        } else if self.verify(&work, &remote).await {
             format!("origin/{branch}")
         } else if self.verify(&work, &local).await {
             branch.clone()
@@ -177,6 +213,7 @@ impl Agents {
             base,
             branch,
             missing,
+            finished,
         })
     }
 
@@ -228,9 +265,13 @@ impl Agents {
             .collect())
     }
 
-    pub(super) async fn build(&self, context: &Work<'_>, agent: &str) -> anyhow::Result<()> {
+    async fn make(
+        &self,
+        context: &Work<'_>,
+        checkout: &Checkout,
+        agent: &str,
+    ) -> anyhow::Result<Option<Built>> {
         let thread = context.thread;
-        let checkout = self.checkout(context).await?;
         let work = &checkout.work;
         let before = self.git(work, &["rev-parse", "HEAD"]).await?;
         let tooled = Work {
@@ -239,12 +280,13 @@ impl Agents {
         };
         let feedback = if agent == CI_FIXER {
             if thread.ci_passed != Some(false) || thread.ci_sha.as_deref() != Some(&before) {
-                return self.set(thread, ThreadState::WaitingOnUser, MERGE).await;
+                self.set(thread, ThreadState::WaitingOnUser, MERGE).await?;
+                return Ok(None);
             }
             if thread.attempts >= self.retry_cap {
-                return self
-                    .escalate(context, CI_FIXER, thread.attempts, "CI still fails.")
-                    .await;
+                self.escalate(context, CI_FIXER, thread.attempts, "CI still fails.")
+                    .await?;
+                return Ok(None);
             }
             let logs = self
                 .code_host
@@ -261,13 +303,13 @@ impl Agents {
         };
         let built: Built = self.converse(&tooled, agent, feedback).await?;
         if !built.done {
-            return self
-                .blocked(context, &built.problem, &checkout.missing)
-                .await;
+            self.blocked(context, &built.problem, &checkout.missing)
+                .await?;
+            return Ok(None);
         }
         self.git(work, &["add", "-A"]).await?;
         if agent == IMPLEMENTER {
-            let tests = self.test_files(&checkout).await?;
+            let tests = self.test_files(checkout).await?;
             let staged = self.git(work, &["diff", "--cached", "--name-only"]).await?;
             let touched: Vec<&str> = staged
                 .lines()
@@ -282,11 +324,12 @@ impl Agents {
                 );
                 self.progress(
                     context,
-                    &checkout,
+                    checkout,
                     &format!("**Implementation refused**: {reason}."),
                 )
                 .await?;
-                return self.reject(context, IMPLEMENTER, &reason).await;
+                self.reject(context, IMPLEMENTER, &reason).await?;
+                return Ok(None);
             }
         }
         if !self.git(work, &["status", "--porcelain"]).await?.is_empty() {
@@ -297,10 +340,28 @@ impl Agents {
             };
             self.git(work, &["commit", "-q", "-m", &message]).await?;
         }
-        if agent != IMPLEMENTER && self.git(work, &["rev-parse", "HEAD"]).await? == before {
+        let head = self.git(work, &["rev-parse", "HEAD"]).await?;
+        if agent != IMPLEMENTER && head == before {
             let problem = format!("the {agent} finished without changing anything");
-            return self.blocked(context, &problem, &checkout.missing).await;
+            self.blocked(context, &problem, &checkout.missing).await?;
+            return Ok(None);
         }
+        self.keep_work(context, &before, head);
+        Ok(Some(built))
+    }
+
+    pub(super) async fn build(&self, context: &Work<'_>, agent: &str) -> anyhow::Result<()> {
+        let thread = context.thread;
+        let checkout = self.checkout(context).await?;
+        let work = &checkout.work;
+        let built: Built = if checkout.finished {
+            self.converse(context, agent, None).await?
+        } else {
+            match self.make(context, &checkout, agent).await? {
+                Some(built) => built,
+                None => return Ok(()),
+            }
+        };
         self.git(work, &["push", "-q", &checkout.url, &checkout.branch])
             .await?;
         self.progress(
@@ -480,7 +541,7 @@ impl Agents {
             thread.part + 1
         );
         let decision: Decision = self.converse(context, PLANNER, Some(merged)).await?;
-        self.reply(context.issue, &decision.comment).await?;
+        self.say(context, context.issue, &decision.comment).await?;
         let mut db = self.db.clone();
         if decision.done {
             let woken = self
@@ -517,9 +578,13 @@ impl Agents {
         Ok(())
     }
 
-    pub(super) async fn rebase(&self, context: &Work<'_>) -> anyhow::Result<()> {
+    async fn resolve(
+        &self,
+        context: &Work<'_>,
+        checkout: &Checkout,
+        own: bool,
+    ) -> anyhow::Result<Option<(Built, String)>> {
         let thread = context.thread;
-        let checkout = self.checkout(context).await?;
         let work = &checkout.work;
         let base = format!("origin/{}", checkout.base);
         let pushed = self.git(work, &["rev-parse", "HEAD"]).await?;
@@ -529,9 +594,9 @@ impl Agents {
             .is_ok();
         if clean {
             let (state, stage) = self.ready_to_merge(thread.id, work).await?;
-            return self.set(thread, state, stage).await;
+            self.set(thread, state, stage).await?;
+            return Ok(None);
         }
-        let own = context.issue.kind == IssueKind::Issue;
         let command = if own {
             format!("git rebase {base}")
         } else {
@@ -560,8 +625,27 @@ impl Agents {
             self.git(work, &["rebase", "--abort"]).await.ok();
             self.git(work, &["merge", "--abort"]).await.ok();
             self.git(work, &["reset", "-q", "--hard", &pushed]).await?;
-            return self.blocked(context, &problem, &[]).await;
+            self.blocked(context, &problem, &[]).await?;
+            return Ok(None);
         }
+        let head = self.git(work, &["rev-parse", "HEAD"]).await?;
+        self.keep_work(context, &pushed, head);
+        Ok(Some((built, pushed)))
+    }
+
+    pub(super) async fn rebase(&self, context: &Work<'_>) -> anyhow::Result<()> {
+        let thread = context.thread;
+        let checkout = self.checkout(context).await?;
+        let work = &checkout.work;
+        let own = context.issue.kind == IssueKind::Issue;
+        let before = context.keeper.kept().before.clone();
+        let (built, pushed): (Built, String) = match before.filter(|_| checkout.finished) {
+            Some(before) => (self.converse(context, REBASER, None).await?, before),
+            None => match self.resolve(context, &checkout, own).await? {
+                Some(resolved) => resolved,
+                None => return Ok(()),
+            },
+        };
         if own {
             let lease = format!("--force-with-lease={}:{pushed}", checkout.branch);
             self.git(
@@ -591,21 +675,20 @@ impl Agents {
         attempts: i64,
         why: &str,
     ) -> anyhow::Result<()> {
-        self.reply(
-            context.issue,
-            &format!(
-                "I tried {attempts} times and {why}\n\nTell me here how to proceed and I will try again."
-            ),
-        )
-        .await?;
         let mut db = self.db.clone();
         Thread::filter_by_id(context.thread.id)
             .update()
             .attempts(0)
             .exec(&mut db)
             .await?;
-        self.set(context.thread, ThreadState::WaitingOnUser, stage)
-            .await
+        let ending = Ending {
+            comment: format!(
+                "I tried {attempts} times and {why}\n\nTell me here how to proceed and I will try again."
+            ),
+            blocked: false,
+            stage: stage.to_owned(),
+        };
+        self.finish(context, ending).await
     }
 
     async fn progress(
@@ -705,8 +788,11 @@ impl Agents {
         comment.push_str(
             "\n\nTo fix it, sort out the above in the repo, then mention me here and I will try again.",
         );
-        self.reply(context.issue, &comment).await?;
-        self.set(context.thread, ThreadState::Blocked, &context.thread.stage)
-            .await
+        let ending = Ending {
+            comment,
+            blocked: true,
+            stage: context.thread.stage.clone(),
+        };
+        self.finish(context, ending).await
     }
 }

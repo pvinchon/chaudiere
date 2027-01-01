@@ -9,13 +9,23 @@ use anyhow::{Context, bail};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use crate::{Listed, Past, Posted, Pull, Repo, Target};
+use crate::{Listed, Past, Posted, Pull, Repo, Target, trouble::Unavailable};
 
 #[derive(Default, Serialize, Deserialize)]
 struct World {
     past: Vec<(Repo, Past)>,
     deleted: Vec<String>,
     failing: bool,
+    #[serde(default)]
+    outages: Vec<Outage>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Outage {
+    call: String,
+    #[serde(default)]
+    about: String,
+    landed: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -152,6 +162,32 @@ impl Fake {
         self.with_world(|world| world.failing = failing);
     }
 
+    pub fn break_call(&self, outage: Outage) {
+        self.with_world(|world| world.outages.push(outage));
+    }
+
+    fn unless_out<T>(
+        &self,
+        call: &'static str,
+        about: &str,
+        act: impl FnOnce() -> T,
+    ) -> anyhow::Result<T> {
+        let outage = self.with_world(|world| {
+            let at = world
+                .outages
+                .iter()
+                .position(|outage| outage.call == call && about.contains(&outage.about))?;
+            Some(world.outages.remove(at))
+        });
+        let Some(outage) = outage else {
+            return Ok(act());
+        };
+        if outage.landed {
+            act();
+        }
+        Err(Unavailable(call).into())
+    }
+
     pub fn comment_exists(&self, id: &str) -> bool {
         self.with_world(|world| !world.deleted.iter().any(|deleted| deleted == id))
     }
@@ -252,7 +288,37 @@ impl Fake {
         format!("file://{}", self.remote(repo).display())
     }
 
-    pub fn comment(&self, repo: &Repo, number: u64, body: &str) -> Posted {
+    fn posted(repo: &Repo, number: u64, id: &str) -> Posted {
+        Posted {
+            id: format!("fake:{id}"),
+            url: format!(
+                "https://fake.invalid/{}/issues/{number}#{id}",
+                repo.full_name()
+            ),
+        }
+    }
+
+    pub fn find_comment(
+        &self,
+        repo: &Repo,
+        number: u64,
+        body: &str,
+        since: Timestamp,
+    ) -> Option<Posted> {
+        let folder = std::fs::read_dir(self.root.join("comments")).ok()?;
+        folder.flatten().find_map(|file| {
+            let written = Timestamp::try_from(file.metadata().ok()?.modified().ok()?).ok()?;
+            let same = std::fs::read_to_string(file.path()).ok()? == body;
+            (same && written >= since)
+                .then(|| Self::posted(repo, number, &file.file_name().to_string_lossy()))
+        })
+    }
+
+    pub fn comment(&self, repo: &Repo, number: u64, body: &str) -> anyhow::Result<Posted> {
+        self.unless_out("comment", body, || self.write_comment(repo, number, body))
+    }
+
+    fn write_comment(&self, repo: &Repo, number: u64, body: &str) -> Posted {
         let folder = self.root.join("comments");
         std::fs::create_dir_all(&folder).expect("the fake comments folder");
         let mut id = 1;
@@ -265,13 +331,7 @@ impl Fake {
         };
         file.write_all(body.as_bytes())
             .expect("the fake comment body");
-        Posted {
-            id: format!("fake:{id}"),
-            url: format!(
-                "https://fake.invalid/{}/issues/{number}#{id}",
-                repo.full_name()
-            ),
-        }
+        Self::posted(repo, number, &id.to_string())
     }
 
     pub fn seed_pull(
@@ -330,6 +390,19 @@ impl Fake {
             .context("no such pull request")
     }
 
+    pub fn open_draft(
+        &self,
+        repo: &Repo,
+        head: &str,
+        base: &str,
+        title: &str,
+        body: &str,
+    ) -> anyhow::Result<Pull> {
+        self.unless_out("open_pull", title, || {
+            self.open_pull(repo, head, base, title, body, true)
+        })
+    }
+
     pub fn open_pull(
         &self,
         repo: &Repo,
@@ -340,6 +413,12 @@ impl Fake {
         draft: bool,
     ) -> Pull {
         let number = self.with_pulls(|pulls| {
+            let open = pulls
+                .iter()
+                .find(|pull| pull.repo == repo.full_name() && pull.head == head);
+            if let Some(open) = open {
+                return open.number;
+            }
             let number = FIRST_PULL + pulls.len() as u64;
             pulls.push(FakePull {
                 repo: repo.full_name(),
@@ -387,11 +466,13 @@ impl Fake {
         self.with_pulls(|pulls| pulls.clone())
     }
 
-    pub fn close_issue(&self, repo: &Repo, number: u64) {
-        self.closed
-            .lock()
-            .unwrap()
-            .push(format!("{}#{number}", repo.full_name()));
+    pub fn close_issue(&self, repo: &Repo, number: u64) -> anyhow::Result<()> {
+        self.unless_out("close", "", || {
+            self.closed
+                .lock()
+                .unwrap()
+                .push(format!("{}#{number}", repo.full_name()));
+        })
     }
 
     pub fn react(&self, repo: &Repo, target: &Target) {
@@ -482,8 +563,8 @@ mod tests {
             owner: "acme".to_owned(),
             name: "app".to_owned(),
         };
-        let status = first.comment(&repo, 1, "status").id;
-        let reply = second.comment(&repo, 1, "reply").id;
+        let status = first.comment(&repo, 1, "status").unwrap().id;
+        let reply = second.comment(&repo, 1, "reply").unwrap().id;
         let edited = second.edit_comment(&status, "new status");
         let missing = second.edit_comment("fake:99", "nothing");
         let _ = std::fs::remove_dir_all(&root);

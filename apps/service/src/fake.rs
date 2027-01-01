@@ -1,4 +1,4 @@
-use codehost::{Fake, FakePull, Past, Repo};
+use codehost::{Fake, FakePull, Outage, Past, Repo};
 use serde::Deserialize;
 use topcoat::{
     Result,
@@ -195,6 +195,12 @@ struct Failing {
 #[route(POST "/_fake/fail-history", with(Public))]
 async fn fail_history(cx: &Cx, Json(set): Json<Failing>) -> Result<&'static str> {
     fake(cx)?.fail_history(set.failing);
+    Ok("set")
+}
+
+#[route(POST "/_fake/outage", with(Public))]
+async fn break_call(cx: &Cx, Json(outage): Json<Outage>) -> Result<&'static str> {
+    fake(cx)?.break_call(outage);
     Ok("set")
 }
 
